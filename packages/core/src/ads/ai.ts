@@ -16,7 +16,7 @@ import { sanitizeMarkup } from '@truecut/engine/talk.js';
 import { timed } from '../system/log';
 import { DESIGN_PROCESS, DESIGN_CRAFT, DESIGN_PLAYBOOK, EXEMPLARS, critiqueDrawings } from '../design/craft';
 import { projectLayout } from '@truecut/shared/compose';
-import { briefBlock } from '../director/brief';
+import { briefBlock, knownFromBrief } from '../director/brief';
 
 type Log = (msg: string, pct?: number) => void;
 
@@ -132,7 +132,7 @@ export async function analyze(pid: string, log: Log) {
       model: config.model, maxTokens: 16000,
       system: `${p.intake.request ? 'The customer already wrote a brief (it is the first source below, and their intake answers are known). Ask 0 to 3 questions, ONLY about what a good video still needs and neither the brief nor the sources say: never about length, formats, tone, the call to action or the voice when the brief states them, and return an empty questions list when nothing important is missing. ' : ''}You are a senior B2B product marketer and a strict fact-checker preparing a motion-graphics video ad. Read the sources and extract only what they actually prove. Ignore mock, sample, fixture and test data — it is not proof. If sources quote named clients or customers, add a question asking whether we have permission to show them. Quotes must be copied character-for-character from the source text so they can be string-matched. Prefer concrete numbers, named features, real records (titles, items, names that appear in screenshots/text) and verbatim customer or founder lines. Describe each visual and where its most telling region is.`,
       tool: ANALYZE_TOOL,
-      content: [{ type: 'text', text: `${p.intake.request ? `KNOWN FROM THE BRIEF (do not ask again): ${JSON.stringify({ productName: p.intake.productName, audience: p.intake.audience, goal: p.intake.goal, tone: p.intake.tone, length: p.intake.length, formats: p.intake.formats, cta: p.intake.cta, mustSay: p.intake.mustSay, mustAvoid: p.intake.mustAvoid })}\n\n` : ''}Project: ${p.name}\nVisual ids available: ${p.visuals.map((v) => `${v.id} (${v.kind}, ${v.origin})`).join('; ') || 'none'}\n\nSOURCES:\n${text}` }, ...imgs,
+      content: [{ type: 'text', text: `${p.intake.request ? `KNOWN FROM THE BRIEF (do not ask again): ${JSON.stringify(knownFromBrief(p))}\n\n` : ''}Project: ${p.name}\nVisual ids available: ${p.visuals.map((v) => `${v.id} (${v.kind}, ${v.origin})`).join('; ') || 'none'}\n\nSOURCES:\n${text}` }, ...imgs,
         { type: 'text', text: 'Now call record_analysis. Facts: atomic, quote verbatim. Include metrics shown in screenshots as facts too, with quote = the exact text visible in the screenshot and where = the visual id.' }],
     });
   } else {

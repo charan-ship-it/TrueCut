@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dbReady } from '../../../tools/test/db';
 import { runWithContext } from '@truecut/config';
 import { createProject, getProject, closeDb, DEFAULT_WORKSPACE_ID, ensureDefaultWorkspace } from '@truecut/db';
-import { briefCandidate, briefPatch, briefBlock, briefSummary, readBrief, type Brief } from '../src/director/brief';
+import { briefCandidate, briefPatch, briefBlock, briefSummary, readBrief, knownFromBrief, type Brief } from '../src/director/brief';
+import { Intake } from '@truecut/shared/types';
 
 const keyed = <T,>(fn: () => T) => runWithContext({ keys: { anthropic: 'sk-test', anthropicSource: 'workspace' } } as any, fn);
 const fresh = (over: any = {}): any => ({ id: 'p1', kind: 'ad', talk: { media: [] }, scenes: [], sources: [], intake: { request: '' }, ...over });
@@ -47,6 +48,16 @@ describe('what a brief sets', () => {
     expect(s).toMatch(/30s · 9:16 · about Loops · for existing customers/);
     expect(s).toContain('ending on “Try Loops”');
     expect(s).toContain('avoiding: pricing');
+  });
+});
+
+describe('what counts as already answered', () => {
+  it('is only what the customer said, never a TrueCut default', () => {
+    const base = Intake.parse({});
+    expect(knownFromBrief({ intake: base } as any)).toEqual({});                                   // an empty brief answers nothing (the default goal is not an answer)
+    const said = knownFromBrief({ intake: { ...base, cta: 'Try Scribe', length: 25, audience: 'sales leaders' } } as any);
+    expect(said).toEqual({ cta: 'Try Scribe', length: 25, audience: 'sales leaders' });
+    expect(said).not.toHaveProperty('goal');                                                       // "Book demos" was never said
   });
 });
 

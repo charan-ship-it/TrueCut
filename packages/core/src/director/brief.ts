@@ -8,7 +8,7 @@
 // direction, the storyboard, voice casting) is shown the customer's own words through briefBlock().
 import { config } from '@truecut/config';
 import { getProject, updateProject } from '@truecut/db';
-import type { Project, Intake } from '@truecut/shared/types';
+import { Intake as IntakeSchema, type Project, type Intake } from '@truecut/shared/types';
 import { callTool } from '../system/claude';
 
 export type Brief = {
@@ -96,4 +96,13 @@ export function briefSummary(p: Project): string {
   if (i.voiceNote) parts.push(`voice: ${i.voiceNote}`);
   if (i.lookNote) parts.push(`look: ${i.lookNote}`);
   return `Here's your brief as I read it: ${parts.filter(Boolean).join(' · ')}. If anything is off, tell me and I'll change it.`;
+}
+
+/** What the customer has actually said, for "do not ask again": the intake fields that differ from TrueCut's own defaults. A default ("Book demos", "Book a demo") is not an answer, and showing it as one made the questions argue with the customer about a goal they never gave. */
+export function knownFromBrief(p: Project): Record<string, unknown> {
+  const d = IntakeSchema.parse({}) as Record<string, unknown>; const i = p.intake as Record<string, unknown>; const out: Record<string, unknown> = {};
+  for (const k of ['productName', 'audience', 'goal', 'tone', 'length', 'formats', 'cta', 'mustSay', 'mustAvoid']) {
+    if (JSON.stringify(i[k]) !== JSON.stringify(d[k]) && i[k] != null && i[k] !== '') out[k] = i[k];
+  }
+  return out;
 }

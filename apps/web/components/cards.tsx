@@ -145,7 +145,7 @@ function Questions({ ctx, send, busy, chat, msgId }: P) {
           <label className="f">Call to action<input value={a['intake.cta'] || ''} onChange={(e) => set('intake.cta', e.target.value)} /></label>
           <label className="f" style={{ gridColumn: '1/-1' }}>Who it&apos;s for<input value={a['intake.audience'] || ''} onChange={(e) => set('intake.audience', e.target.value)} placeholder="e.g. Heads of marketing at 50–500 person B2B SaaS" /></label>
           <label className="f">Link on the end card<input value={a['intake.ctaUrl'] || ''} onChange={(e) => set('intake.ctaUrl', e.target.value)} placeholder="yourproduct.com" /></label>
-          <label className="f">Length<div className="seg" style={{ alignSelf: 'flex-start' }}>{['15', '30', '45', '60'].map((l) => <button key={l} className={a['intake.length'] === l ? 'on' : ''} onClick={() => set('intake.length', l)}>{l}s</button>)}</div></label>
+          <label className="f">Length<div className="seg" style={{ alignSelf: 'flex-start' }}>{[...new Set(['15', '30', '45', '60', ...(a['intake.length'] ? [String(a['intake.length'])] : [])])].sort((x, y) => Number(x) - Number(y)).map((l) => <button key={l} className={a['intake.length'] === l ? 'on' : ''} onClick={() => set('intake.length', l)}>{l}s</button>)}</div></label>
         </div>
         {p.questions.map((q) => (
           <div key={q.id} className="qa">

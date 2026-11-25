@@ -49,6 +49,7 @@ CRAFT FOR PROGRAMS (in addition to the craft guide)
 - Type: display headline 100-140px, supporting text 36px or more, nothing under 30px. Check that text fits: measure it (canvas measureText) or keep lines short; never let text run off the frame or under the safe area.
 - Use the project's real assets (logo, screenshots, people, product shots) when they carry the idea: crop them, mask them, frame them, move a camera across them. Never invent a UI, a logo, a person or a number: text and numbers on screen come from the approved facts only, and every word you draw must also be listed in the "text" field you return.
 - Motion has a personality (from the art direction), one signature easing for most things, layered motion (primary, secondary, ambient), anticipation and settle on important moves. Never linear for spatial motion. Hold, then release.
+- Do not put a wordmark, title or logo inside a dark window, terminal or app-frame box unless the art direction calls for one: it reads as a placeholder. Identity (a name, a logo, a face) is shown by itself, large, in the brand's own type and colours.
 - Layout traps that broke earlier drafts: an inline <svg> inside a flex or inline-flex row collapses to nothing unless it has explicit width and height attributes AND style flex:none (check marks, icons and arrows landed on top of the text); position:absolute children need a positioned parent and explicit top/left; a text box with no width wraps unpredictably, so set widths; centre the whole composition on TC.CC so the first frame is not lopsided; keep ONE accent-coloured focal element per scene.
 - Performance: seek runs once per frame at 30fps for up to ~7s: keep it light (no per-frame allocation storms; under ~2,000 canvas draw calls per frame).
 `;
@@ -77,10 +78,14 @@ const CONCEPT_TOOL = {
   } },
 };
 
+/** A scene that is drawn by a program: a program scene, or a reveal / end card (they keep their role in the film but are drawn too). */
+const drawn = (s: Scene) => s.type === 'program' || s.type === 'reveal' || s.type === 'end';
+const needsDrawing = (s: Scene) => drawn(s) && !s.props?.html;
+
 async function artDirect(pid: string, log: Log): Promise<MotionConcept> {
   const p = await getProject(pid);
-  const scenes = p.scenes.filter((s) => s.type === 'program');
-  const lines = p.scenes.map((s, i) => `${i + 1}. [${s.id}] ${s.type === 'program' ? 'PROGRAM' : s.type} — says: "${s.vo?.text || ''}" — idea: ${s.props?.idea || s.notes || ''}`).join('\n');
+  const scenes = p.scenes.filter(drawn);
+  const lines = p.scenes.map((s, i) => `${i + 1}. [${s.id}] ${s.type === 'program' ? 'PROGRAM' : drawn(s) ? s.type.toUpperCase() + ' (a fixed role in the film, and you direct its drawing)' : s.type} — says: "${s.vo?.text || ''}" — idea: ${s.props?.idea || s.notes || ''}`).join('\n');
   const vis = p.visuals.filter((v) => v.use).map((v) => `${v.id} · ${v.kind} · ${v.description || v.origin}`).join('\n');
   const facts = p.facts.filter((f) => f.approved && f.status !== 'rejected').slice(0, 25).map((f) => `- ${f.statement}`).join('\n');
   log('Art direction: finding the one visual idea for the whole film…', 87);
@@ -122,12 +127,19 @@ function serve(projectDir: string) {
 
 const estDur = (vo: string) => Math.min(6.5, Math.max(3.2, (vo.trim().split(/\s+/).filter(Boolean).length / 2.4) + 1.6));
 
+/** One engine server and one Chromium shared by every scene in a run (launching a browser per review was seconds each). */
+type Rig = { base: string; browser: Awaited<ReturnType<typeof launchBrowser>>; close: () => Promise<void> };
+async function openRig(pid: string): Promise<Rig> {
+  const srv = await serve(projectPath(pid, '')); const browser = await launchBrowser();
+  return { base: srv.base, browser, close: async () => { await browser.close().catch(() => {}); srv.close(); } };
+}
+
 /** Render the scene alone, in the real player, at four moments in 4:5 and the held end frame in 9:16. */
-async function stillsOf(p: Project, scene: Scene, html: string): Promise<Stills> {
-  const srv = await serve(projectPath(p.id, '')); const browser = await launchBrowser(); const errors: string[] = [];
-  try {
+async function stillsOf(rig: Rig, p: Project, scene: Scene, html: string): Promise<Stills> {
+  const srv = { base: rig.base }; const browser = rig.browser; const errors: string[] = [];
+  {
     const dur = estDur(scene.vo?.text || '');
-    const comp: any = toComposition({ ...p, scenes: [{ ...scene, type: 'program', props: { ...scene.props, html }, vo: { text: scene.vo?.text || '', duration: dur - 1.0 } as any, duration: dur }] } as Project);
+    const comp: any = toComposition({ ...p, scenes: [{ ...scene, type: scene.type === 'reveal' || scene.type === 'end' ? scene.type : 'program', props: { ...scene.props, html }, vo: { text: scene.vo?.text || '', duration: dur - 1.0 } as any, duration: dur }] } as Project);
     const shoot = async (format: '4x5' | '9x16', times: number[]) => {
       const dims = format === '4x5' ? { width: 1080, height: 1350 } : { width: 1080, height: 1920 };
       const page = await browser.newPage({ viewport: dims });
@@ -148,7 +160,7 @@ async function stillsOf(p: Project, scene: Scene, html: string): Promise<Stills>
     const a = await shoot('4x5', [0.04, 0.32, 0.62, 0.97]);
     const b = await shoot('9x16', [0.97]).catch(() => ({ out: [] as Buffer[], total: a.total }));
     return { four: a.out, tall: b.out[0] || null, errors: [...new Set(errors)].slice(0, 5), dur: a.total };
-  } finally { await browser.close().catch(() => {}); srv.close(); }
+  }
 }
 
 const RUBRIC = ['focus', 'legibility', 'motion', 'story', 'brand', 'craft'] as const;
@@ -167,13 +179,21 @@ const REVIEW_TOOL = {
   } },
 };
 const total = (sc: any) => RUBRIC.reduce((a, k) => a + Math.max(1, Math.min(10, Number(sc?.[k]) || 1)), 0) / RUBRIC.length;
-const SHIP = 8;
+const SHIP = 8; // what the critic means by "I would ship it"
+const STOP = 7;  // a scene at or above this stops being reworked (every extra round is minutes)
 
 type Ctx = { p: Project; scene: Scene; concept: MotionConcept; entry?: MotionConcept['scenes'][number]; prev?: Scene; next?: Scene; assets: { name: string; id: string; desc: string; file: string }[]; extra?: string };
 
+const isRole = (s: Scene) => s.type === 'reveal' || s.type === 'end';
+/** The exact strings a reveal or end card must show (they are the brand's own words, not for rewriting). */
+const requiredText = (s: Scene) => (s.type === 'reveal' ? [s.props?.title, s.props?.subtitle] : s.type === 'end' ? [s.props?.wordmark, s.props?.tagline, s.props?.cta, s.props?.url, s.props?.byline] : []).map((x) => String(x || '').trim()).filter(Boolean);
+const roleBrief = (s: Scene) => s.type === 'reveal'
+  ? `ROLE: THE REVEAL. This is the moment the product is introduced; the music drops at the very start of this scene and the film has been building to it. Open on the hit (something lands in the first 0.3s), then resolve into a confident hold. Show the product's identity with its real logo or a real image from YOUR ASSETS (you may crop and mask a region of a screenshot, for example a person's face from a hero shot, using its focus box if given) in a shape that fits the art direction; never a placeholder letter in a circle. Words you must draw exactly: ${requiredText(s).map((t) => `"${t}"`).join(' · ') || '—'}.${(s.props?.orbit || []).length ? ` Short phrases about what it does, which you may use as a secondary layer: ${(s.props.orbit as string[]).join(' · ')}.` : ''}`
+  : s.type === 'end' ? `ROLE: THE END CARD. The last scene: a closing sting plays as it starts and the logo sound lands about 1.5s in. It must feel like the film's signature, hold perfectly still and legible for its last second, and carry the call to action. Use the real logo from YOUR ASSETS if there is one. Words you must draw exactly: ${requiredText(s).map((t) => `"${t}"`).join(' · ') || '—'} (the button text and the url are not to be reworded).`
+  : '';
 const sceneBrief = (c: Ctx) => {
   const e = c.entry;
-  return `THE FILM (art direction, follow it)\nConcept: ${c.concept.concept}\nWorld: ${c.concept.world}\nMotifs: ${c.concept.motifs.join('; ')}\nMotion: ${c.concept.motion.personality} · easing ${c.concept.motion.easing} · ${c.concept.motion.pace}\nType: ${c.concept.type}\nColour: ${c.concept.colour}\nAvoid: ${c.concept.avoid.join('; ')}\n\nTHIS SCENE (${c.scene.id})\nSpoken line: "${c.scene.vo?.text || ''}"\nThe picture to draw: ${e?.picture || c.scene.props?.idea || c.scene.notes || '(find it)'}\n${e?.handoff ? `Hands off to the next scene: ${e.handoff}\n` : ''}Before it: ${c.prev ? `"${c.prev.vo?.text || ''}"` : '— (this opens the film)'} · After it: ${c.next ? `"${c.next.vo?.text || ''}"` : '— (this closes the film)'}\nScene length: about ${estDur(c.scene.vo?.text || '').toFixed(1)}s (use TC.dur).\nAPPROVED FACTS you may show (numbers and claims only from here):\n${c.p.facts.filter((f) => f.approved && f.status !== 'rejected').slice(0, 20).map((f) => `- ${f.statement}`).join('\n') || '—'}\nYOUR ASSETS (TC.img('name') / TC.assets.name):\n${c.assets.length ? c.assets.map((a) => `- ${a.name}: ${a.desc}`).join('\n') : '— none: draw everything'}${c.extra ? `\n\n${c.extra}` : ''}`;
+  return `THE FILM (art direction, follow it)\nConcept: ${c.concept.concept}\nWorld: ${c.concept.world}\nMotifs: ${c.concept.motifs.join('; ')}\nMotion: ${c.concept.motion.personality} · easing ${c.concept.motion.easing} · ${c.concept.motion.pace}\nType: ${c.concept.type}\nColour: ${c.concept.colour}\nAvoid: ${c.concept.avoid.join('; ')}\n\nTHIS SCENE (${c.scene.id})\n${isRole(c.scene) ? roleBrief(c.scene) + '\n' : ''}Spoken line: "${c.scene.vo?.text || ''}"\nThe picture to draw: ${e?.picture || c.scene.props?.idea || c.scene.notes || '(find it)'}\n${e?.handoff ? `Hands off to the next scene: ${e.handoff}\n` : ''}Before it: ${c.prev ? `"${c.prev.vo?.text || ''}"` : '— (this opens the film)'} · After it: ${c.next ? `"${c.next.vo?.text || ''}"` : '— (this closes the film)'}\nScene length: about ${estDur(c.scene.vo?.text || '').toFixed(1)}s (use TC.dur).\nAPPROVED FACTS you may show (numbers and claims only from here):\n${c.p.facts.filter((f) => f.approved && f.status !== 'rejected').slice(0, 20).map((f) => `- ${f.statement}`).join('\n') || '—'}\nYOUR ASSETS (TC.img('name') / TC.assets.name):\n${c.assets.length ? c.assets.map((a) => `- ${a.name}: ${a.desc}`).join('\n') : '— none: draw everything'}${c.extra ? `\n\n${c.extra}` : ''}`;
 };
 
 async function draft(c: Ctx): Promise<{ html: string; text: string[] }> {
@@ -199,18 +219,19 @@ async function review(c: Ctx, html: string, st: Stills, repair: boolean) {
   return { score: total(out?.scores), problems: (out?.problems || []) as string[], html: typeof out?.html === 'string' && out.html.length > 40 ? sanitizeProgram(out.html) : undefined, text: Array.isArray(out?.text) ? out.text.map(String) : [], scores: out?.scores || {} };
 }
 
-/** Draft a scene, look at it rendered, repair it, keep the best. Returns null when nothing usable could be made. */
-async function authorScene(c: Ctx, log: Log): Promise<{ html: string; text: string[]; score: number } | null> {
+/** Draft a scene, look at it rendered, repair it once, check the repair, keep the best. Returns null when nothing usable could be made.
+ *  Cost per scene: draft, review+repair, then a score-only check of the repair (and nothing more if the draft already scores STOP). */
+async function authorScene(c: Ctx, rig: Rig, log: Log): Promise<{ html: string; text: string[]; score: number } | null> {
   const t0 = Date.now();
   let best: { html: string; text: string[]; score: number } | null = null;
   let cur = await timed('program', 'draft', { id: c.scene.id }, () => draft(c));
   if (!cur.html) return null;
-  for (let round = 0; round < 3; round++) {
-    const st = await timed('program', 'stills', { id: c.scene.id, round }, () => stillsOf(c.p, c.scene, cur.html));
-    const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round < 2));
+  for (let round = 0; round < 2; round++) {
+    const st = await timed('program', 'stills', { id: c.scene.id, round }, () => stillsOf(rig, c.p, c.scene, cur.html));
+    const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round === 0));
     if (!best || rv.score > best.score) best = { html: cur.html, text: cur.text, score: rv.score };
     slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
-    if (rv.score >= SHIP || round === 2 || !rv.html) break;
+    if (rv.score >= STOP || round === 1 || !rv.html) break;
     log(`Redrawing a scene after review (${rv.score.toFixed(1)}): ${rv.problems.slice(0, 2).join('; ')}`);
     cur = { html: rv.html, text: rv.text.length ? rv.text : cur.text };
   }
@@ -220,10 +241,11 @@ async function authorScene(c: Ctx, log: Log): Promise<{ html: string; text: stri
 /** Give every program scene its drawing: art-direct the film once, then author the scenes (a few at a time). */
 export async function authorPrograms(pid: string, log: Log, only?: string[], instruction = '') {
   let p = await getProject(pid);
-  let todo = p.scenes.filter((s) => s.type === 'program' && (only ? only.includes(s.id) : !s.props?.html));
+  let todo = p.scenes.filter((s) => (only ? only.includes(s.id) && drawn(s) : needsDrawing(s)));
   if (!todo.length) return;
-  if (todo.length > MAX_PROGRAMS) { // beyond the cap, a template scene carries the line (the cap keeps a film under ~10 minutes)
-    const drop = new Set(todo.slice(MAX_PROGRAMS).map((s) => s.id)); todo = todo.slice(0, MAX_PROGRAMS);
+  const progs = todo.filter((s) => s.type === 'program');
+  if (progs.length > MAX_PROGRAMS) { // beyond the cap, a template scene carries the line (the cap keeps a film's time bounded)
+    const drop = new Set(progs.slice(MAX_PROGRAMS).map((s) => s.id)); todo = todo.filter((s) => !drop.has(s.id));
     await updateProject(pid, (pp) => { for (const s of pp.scenes) if (drop.has(s.id)) { s.type = 'headline'; s.props = { lines: lineBreak(s.vo?.text || '') }; } });
     p = await getProject(pid);
   }
@@ -231,10 +253,13 @@ export async function authorPrograms(pid: string, log: Log, only?: string[], ins
   if (!concept || !only) { try { concept = await artDirect(pid, log); } catch (e: any) { log('Art direction failed, drawing scenes without it: ' + e.message); concept = concept || { concept: p.brief?.concept || '', world: '', motifs: [], motion: { personality: 'premium', easing: 'cubic-bezier(.2,.8,.2,1)', pace: 'measured' }, type: '', colour: '', avoid: [], scenes: [] }; } }
   p = await getProject(pid);
   const assetsFor = (s: Scene, entry?: MotionConcept['scenes'][number]) => {
-    const ids = [...new Set([entry?.asset, ...Object.values((s.props?.assets as Record<string, string>) || {}), p.intake.logoVisual, p.intake.avatarVisual].filter(Boolean) as string[])];
+    // a reveal or end card also gets the best real pictures to work from: the logo, a person, and the leading screenshots (a hero shot often holds the product's face or mark, to crop)
+    const pics = isRole(s) ? p.visuals.filter((v) => v.use && (v.kind === 'screenshot' || v.kind === 'image')).slice(0, 2).map((v) => v.id) : [];
+    const ids = [...new Set([entry?.asset, ...Object.values((s.props?.assets as Record<string, string>) || {}), p.intake.logoVisual, p.intake.avatarVisual, ...pics].filter(Boolean) as string[])];
     return ids.map((id) => p.visuals.find((v) => v.id === id)).filter(Boolean).slice(0, 4).map((v: any) => ({ name: v.kind === 'logo' ? 'logo' : v.kind === 'avatar' ? 'person' : `shot_${v.id}`, id: v.id, desc: `${v.kind}, ${v.w}×${v.h}${v.description ? ', ' + v.description : ''}`, file: v.file }));
   };
   const queue = [...todo]; let done = 0;
+  const rig = await openRig(pid);
   const worker = async () => {
     for (let s = queue.shift(); s; s = queue.shift()) {
       const i = p.scenes.findIndex((x) => x.id === s.id);
@@ -242,16 +267,16 @@ export async function authorPrograms(pid: string, log: Log, only?: string[], ins
       const assets = assetsFor(s, entry);
       log(`Drawing scene ${i + 1}: “${(s.vo?.text || '').slice(0, 48)}”`, 88 + (8 * done) / todo.length);
       let got: Awaited<ReturnType<typeof authorScene>> = null;
-      try { got = await authorScene({ p, scene: s, concept: concept!, entry, prev: p.scenes[i - 1], next: p.scenes[i + 1], assets, extra: instruction ? `THE PERSON ASKS: ${instruction}\nTheir current program (change what they ask, keep what works, and keep it a complete program):\n${String(s.props?.html || '').slice(0, 30000)}` : '' }, log); } catch (e: any) { slog('program', 'author.failed', { id: s.id, error: e?.message || String(e) }); log('A scene could not be drawn: ' + (e?.message || e)); }
+      try { got = await authorScene({ p, scene: s, concept: concept!, entry, prev: p.scenes[i - 1], next: p.scenes[i + 1], assets, extra: instruction ? `THE PERSON ASKS: ${instruction}\nTheir current program (change what they ask, keep what works, and keep it a complete program):\n${String(s.props?.html || '').slice(0, 30000)}` : '' }, rig, log); } catch (e: any) { slog('program', 'author.failed', { id: s.id, error: e?.message || String(e) }); log('A scene could not be drawn: ' + (e?.message || e)); }
       done++;
       await updateProject(pid, (pp) => {
         const sc = pp.scenes.find((x) => x.id === s.id); if (!sc) return;
         if (got) { sc.props = { ...sc.props, html: got.html, text: got.text, assets: Object.fromEntries(assets.map((a) => [a.name, a.id])) }; sc.notes = `${sc.notes ? sc.notes + ' · ' : ''}critic ${got.score.toFixed(1)}/10`; } // the score is not a prop: the fact guard reads every number in props
-        else if (!sc.props?.html) { sc.type = 'headline'; sc.props = { lines: lineBreak(sc.vo?.text || '') }; }
+        else if (!sc.props?.html && sc.type === 'program') { sc.type = 'headline'; sc.props = { lines: lineBreak(sc.vo?.text || '') }; } // a reveal or end card that could not be drawn keeps its template drawing
       });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
+  try { await Promise.all(Array.from({ length: Math.min(MAX_PROGRAMS, queue.length) }, worker)); } finally { await rig.close(); }
 }
 
 const lineBreak = (t: string) => { const w = t.trim().split(/\s+/).filter(Boolean); const out: string[] = []; let cur = ''; for (const x of w) { if ((cur + ' ' + x).trim().length > 20 && cur) { out.push(cur); cur = x; } else cur = (cur + ' ' + x).trim(); } if (cur) out.push(cur); return out.slice(0, 3); };

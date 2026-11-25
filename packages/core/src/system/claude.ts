@@ -102,7 +102,8 @@ export async function callTool<T>(opts: CallToolOpts): Promise<T> {
       throw new UserFacingError('Claude did not return a structured answer. Please try again.', 'no_tool_output', true);
     } catch (e: any) {
       if (e instanceof UserFacingError) throw e;
-      if (forcedUnsupported(e) && !autoOnly.has(opts.model)) { autoOnly.add(opts.model); continue; } // this model can't be forced to use the tool
+      // this model can't be forced to use the tool: remember it, and retry THIS call in auto mode. Decided per attempt (not by the shared flag): with several calls in flight at once, the first one to learn it sets the flag and the others would otherwise fail and throw
+      if (forcedUnsupported(e) && !auto) { autoOnly.add(opts.model); continue; }
       const err = explainClaudeError(e);
       void recordUsage({ workspaceId: ctx?.workspaceId, userId: ctx?.userId, projectId: ctx?.projectId, jobId: ctx?.jobId, provider: 'anthropic', model: opts.model, operation, keySource: config.anthropicKeySource, ok: false, error: `${e?.status || ''} ${err.code}`.trim(), durationMs: Date.now() - t0 });
       if (err.code === 'invalid_key' && ctx?.keyIds?.anthropic) await markKey(ctx.keyIds.anthropic, 'invalid', 'Rejected by Anthropic (401)').catch(() => {});

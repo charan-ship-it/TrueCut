@@ -40,6 +40,15 @@ describe.skipIf(!dbReady)('callTool', () => {
     expect(calls.map((c) => c.body.max_tokens)).toEqual([1000, 1800]);
   });
 
+  it('every call in flight at once falls back, not only the first one that learns the model cannot be forced', async () => {
+    calls = [];
+    next = (b) => (b.tool_choice?.type === 'tool'
+      ? { status: 400, json: { type: 'error', error: { type: 'invalid_request_error', message: 'tool_choice: type "tool" and "any" are not supported for this model.' } } }
+      : answer());
+    const outs = await Promise.all(Array.from({ length: 5 }, () => runWithContext(ctx(), () => callTool<any>({ model: 'claude-future-2', system: 's', tool, content: [] }))));
+    expect(outs).toEqual(Array(5).fill({ ok: true })); // before the fix, all but one of these threw
+  });
+
   it('stops at the monthly budget', async () => {
     await updateWorkspaceSettings(DEFAULT_WORKSPACE_ID, { monthlyBudgetUsd: 0 }); forgetBudget(DEFAULT_WORKSPACE_ID);
     calls = []; next = () => answer();

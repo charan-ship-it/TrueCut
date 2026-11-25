@@ -520,6 +520,7 @@ export const SCENES = {
   },
 
   reveal(e, p, c, info) {
+    if (p.html) return SCENES.program(e, p, c, info); // drawn by a program: the scene keeps its role (the drop, the HUD), only its drawing changes
     const { CC, assetUrl, brand, S } = c; const AY = CC - 110, R = 220;
     const glow = mk(e, 'div', 'ab', { left: 540 - 420 + 'px', top: AY - 420 + 'px', width: '840px', height: '840px', borderRadius: '50%', background: 'radial-gradient(circle,rgba(var(--ar),.42),rgba(var(--ar),0) 62%)' });
     const orbitTxt = (p.orbit && p.orbit.length ? p.orbit : []).map((s) => String(s).toUpperCase()).join('  ·  ');
@@ -941,7 +942,8 @@ export const SCENES = {
     };
   },
 
-  end(e, p, c) {
+  end(e, p, c, info) {
+    if (p.html) return SCENES.program(e, p, c, info);
     const { CC, assetUrl, S } = c;
     mk(e, 'div', 'ab', { left: '-200px', right: '-200px', top: CC - 700 + 'px', height: '1100px', background: 'radial-gradient(ellipse at 50% 40%,rgba(var(--ar),.32),rgba(var(--ar),0) 60%)' });
     const img = p.image ? assetUrl(p.image) : '';

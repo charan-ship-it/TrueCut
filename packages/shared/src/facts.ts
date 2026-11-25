@@ -54,7 +54,7 @@ export function checkScenes(p: Project): Issue[] {
   p.scenes.forEach((sc: Scene, i) => {
     // freehand drawings: only the words a viewer can read count, never CSS or attributes
     // a scene program draws with code, so the guard reads what it declares it shows (props.text) plus its static markup, never its script
-    const shown = sc.type === 'program' ? { ...sc.props, html: String(sc.props?.html ?? '').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ') } : sc.type === 'custom' ? { ...sc.props, html: String(sc.props?.html ?? sc.props?.svg ?? '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' '), svg: undefined } : sc.props;
+    const shown = sc.type === 'program' || (sc.type !== 'custom' && typeof sc.props?.html === 'string' && sc.props.html) ? { ...sc.props, html: String(sc.props?.html ?? '').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ') } : sc.type === 'custom' ? { ...sc.props, html: String(sc.props?.html ?? sc.props?.svg ?? '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' '), svg: undefined } : sc.props;
     const texts = [sc.vo?.text || '', sc.caption || '', sc.status || '', ...walkStrings(shown)];
     const bad = new Set<string>();
     for (const t of texts) for (const n of numbersIn(t)) {

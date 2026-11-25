@@ -53,7 +53,7 @@ CRAFT FOR PROGRAMS (in addition to the craft guide)
 - Do not put a wordmark, title or logo inside a dark window, terminal or app-frame box unless the art direction calls for one: it reads as a placeholder. Identity (a name, a logo, a face) is shown by itself, large, in the brand's own type and colours.
 - Pictures: show one of YOUR ASSETS with <img data-asset="logo" style="width:200px"> (the name from the assets list), or draw it into a canvas with TC.img('logo'). NEVER an https URL or a file path in src: the sandbox blocks it and the frame shows a broken-image icon.
 - NO INVENTED DATA, including in mock UI. Do not write any identifier, ticket or issue ID, order number, username, person or company name, date, price, count or percentage that is not in the approved facts. A mock row or card uses words from the facts or the product's own vocabulary, and bars, dots and lines stand in for everything else. Do not write numbers into a mock UI at all unless a fact gives them. An invented "ABC-1234" costs the film a rewrite.
-- Composition: build the scene as ONE group centred on TC.CC (±120px vertically) and across the frame; the group fills at least 60% of the safe width and no third of the safe area is left empty (a scene pinned to the top-left or the top half is a failure). Give things real size: cards 600px+ wide, hero type 100px+.
+- Composition is MEASURED from your rendered held frame and a scene that fails is sent back: build ONE group centred on TC.CC (within about 160px) that fills at least 60% of the safe height and most of the safe width, with content in all three thirds of the safe area. A scene pinned to the top-left or the top half is a failure. Give things real size: cards 600px+ wide and 200px+ tall, hero type 100px+, icons 40px+. Spend the height: stack the idea vertically (a headline, then the picture, then its payoff) instead of one thin row.
 - Icons: an inline <svg> in a row needs width and height attributes (the player gives one a default if you forget, but set them) and sits beside its label with gap, never absolute inside a tag. A top-level <svg> (a direct child of the page) fills the frame.
 - Performance: seek runs once per frame at 30fps for up to ~7s: keep it light (no per-frame allocation storms; under ~2,000 canvas draw calls per frame).
 `;
@@ -114,7 +114,7 @@ const PROGRAM_TOOL = {
   } },
 };
 
-type Stills = { four: Buffer[]; tall: Buffer | null; errors: string[]; dur: number };
+type Stills = { four: Buffer[]; tall: Buffer | null; errors: string[]; dur: number; note: string; issues: string[] };
 
 /** A tiny server for the real player: the engine at /, the project's own files at /assets/. */
 function serve(projectDir: string) {
@@ -138,33 +138,92 @@ async function openRig(pid: string): Promise<Rig> {
   return { base: srv.base, browser, close: async () => { await browser.close().catch(() => {}); srv.close(); } };
 }
 
-/** Render the scene alone, in the real player, at four moments in 4:5 and the held end frame in 9:16. */
+// ───────────────────────── measuring the composition ─────────────────────────
+/** Where the drawing's own pixels are, measured from a render: the frame with the drawing minus the same frame with an empty program. */
+export type Compo = { bbox: [number, number, number, number]; fillW: number; fillH: number; offset: number; bands: [number, number, number]; coverage: number; fullBleed: boolean; blank: boolean; mid: number };
+const SAFE = { '4x5': { top: 140, bottom: 1090, left: 60, right: 1020, W: 1080, H: 1350 }, '9x16': { top: 320, bottom: 1380, left: 60, right: 1020, W: 1080, H: 1920 } } as const;
+type Fmt = keyof typeof SAFE;
+const EMPTY_PROGRAM = '<div></div><script>window.seek=function(){}</script>';
+
+async function measure(rig: Rig, drawn: Buffer, empty: Buffer, fmt: Fmt): Promise<Compo> {
+  const safe = SAFE[fmt]; const page = await rig.browser.newPage();
+  try {
+    await page.goto('about:blank');
+    // the worker runs this file through tsx/esbuild, which wraps named functions in a __name helper that does not exist inside the page they are sent to
+    await page.evaluate('window.__name = (f) => f');
+    const r = await page.evaluate(async ({ a, b, W, H, safe, thr }) => {
+      const K = 4, w = Math.round(W / K), h = Math.round(H / K);
+      const px = async (u: string) => { const bm = await createImageBitmap(await (await fetch(u)).blob()); const c = new OffscreenCanvas(w, h); const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bm, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; };
+      const A = await px(a), B = await px(b);
+      const rows = new Uint16Array(h), cols = new Uint16Array(w); let n = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) > thr) { rows[y]++; cols[x]++; n++; } }
+      let x0 = w, x1 = -1, y0 = h, y1 = -1; // robust box: a lone stray pixel in a row or column does not count
+      for (let y = 0; y < h; y++) if (rows[y] > 2) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      for (let x = 0; x < w; x++) if (cols[x] > 2) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+      const s0 = Math.round(safe.top / K), s1 = Math.round(safe.bottom / K), third = (s1 - s0) / 3; const bands = [0, 0, 0]; let inSafe = 0;
+      for (let y = s0; y < s1; y++) { bands[Math.min(2, Math.floor((y - s0) / third))] += rows[y]; inSafe += rows[y]; }
+      return { n, w, h, x0, x1, y0, y1, bands, inSafe, K };
+    }, { a: 'data:image/png;base64,' + drawn.toString('base64'), b: 'data:image/png;base64,' + empty.toString('base64'), W: safe.W, H: safe.H, safe, thr: 40 });
+    const blank = r.x1 < 0 || r.y1 < 0;
+    const bbox: [number, number, number, number] = blank ? [0, 0, 0, 0] : [r.x0 * r.K, r.y0 * r.K, (r.x1 + 1) * r.K, (r.y1 + 1) * r.K];
+    const sh = safe.bottom - safe.top, sw = safe.right - safe.left, mid = (safe.top + safe.bottom) / 2;
+    const tot = Math.max(1, r.inSafe); const coverage = r.n / (r.w * r.h);
+    return { bbox, fillW: blank ? 0 : (bbox[2] - bbox[0]) / sw, fillH: blank ? 0 : (bbox[3] - bbox[1]) / sh, offset: blank ? 0 : (bbox[1] + bbox[3]) / 2 - mid,
+      bands: [r.bands[0] / tot, r.bands[1] / tot, r.bands[2] / tot], coverage, fullBleed: coverage > 0.6, blank, mid };
+  } finally { await page.close().catch(() => {}); }
+}
+
+const pc = (x: number) => `${Math.round(x * 100)}%`;
+const compoNote = (m: Compo | null, fmt: Fmt) => !m ? '' : m.blank ? `${fmt}: the drawing adds nothing visible to the frame.` : m.fullBleed ? `${fmt}: the drawing covers the whole frame (full-bleed).`
+  : `${fmt}: the drawing's own pixels span x ${m.bbox[0]}-${m.bbox[2]}, y ${m.bbox[1]}-${m.bbox[3]} (${m.bbox[2] - m.bbox[0]}×${m.bbox[3] - m.bbox[1]}px): ${pc(m.fillW)} of the safe width and ${pc(m.fillH)} of the safe height; its centre is ${Math.abs(Math.round(m.offset))}px ${m.offset < 0 ? 'above' : 'below'} the middle of the safe area (y=${m.mid}); content share in the top / middle / bottom third: ${pc(m.bands[0])} / ${pc(m.bands[1])} / ${pc(m.bands[2])}.`;
+
+/** What a person would call "too small", "off-centre" or "lopsided", as thresholds on the measurement (the primary 4:5 frame only). */
+const compoIssues = (m: Compo | null, fmt: Fmt): string[] => {
+  if (!m || m.blank || m.fullBleed) return [];
+  const sh = SAFE[fmt].bottom - SAFE[fmt].top; const out: string[] = []; const off = Math.round(m.offset);
+  if (m.fillH < 0.42 && m.fillW < 0.7) out.push(`COMPOSITION: the content is only ${m.bbox[2] - m.bbox[0]}×${m.bbox[3] - m.bbox[1]}px, ${pc(m.fillH)} of the safe height. Scale the whole group up (cards 600px+ wide, type 100px+, icons and shapes bigger) so it fills at least 60% of the safe height, and centre it on y=${m.mid}.`);
+  if (Math.abs(off) > 0.17 * sh) out.push(`COMPOSITION: the content's centre is ${Math.abs(off)}px ${off < 0 ? 'above' : 'below'} the middle of the safe area. Move the whole group so it is centred on y=${m.mid} (TC.CC), or fill the empty ${off < 0 ? 'lower' : 'upper'} part.`);
+  else if (!out.length && Math.min(m.bands[0], m.bands[2]) < 0.04 && m.fillH < 0.75) out.push(`COMPOSITION: the ${m.bands[0] < m.bands[2] ? 'top' : 'bottom'} third of the safe area is empty (${pc(Math.min(m.bands[0], m.bands[2]))} of the content). Spread or scale the composition so it uses the whole frame.`);
+  return out;
+};
+
+/** Render the scene alone, in the real player: four moments in 4:5 and the held end frame in 9:16 (for the critic), plus the measured composition of the held frame. */
 async function stillsOf(rig: Rig, p: Project, scene: Scene, html: string): Promise<Stills> {
-  const srv = { base: rig.base }; const browser = rig.browser; const errors: string[] = [];
-  {
-    const dur = estDur(scene.vo?.text || '');
-    const comp: any = toComposition({ ...p, scenes: [{ ...scene, type: scene.type === 'reveal' || scene.type === 'end' ? scene.type : 'program', props: { ...scene.props, html }, vo: { text: scene.vo?.text || '', duration: dur - 1.0 } as any, duration: dur }] } as Project);
-    const shoot = async (format: '4x5' | '9x16', times: number[]) => {
-      const dims = format === '4x5' ? { width: 1080, height: 1350 } : { width: 1080, height: 1920 };
-      const page = await browser.newPage({ viewport: dims });
-      page.on('pageerror', (e) => errors.push(String(e.message)));
-      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
-      try {
-        await page.addInitScript((c) => { (window as any).__COMP__ = c; }, comp);
-        await page.goto(`${srv.base}/player.html?render=1&format=${format}&assetBase=/assets/`);
-        await page.waitForFunction(() => (window as any).ready, null, { timeout: 15000 });
-        await page.evaluate(() => (window as any).ready);
-        const total = await page.evaluate(() => (window as any).DUR as number);
-        const out: Buffer[] = [];
-        for (const f of times) { await page.evaluate((t) => (window as any).render(t), Math.min(total - 0.05, f * total)); out.push(await page.screenshot({ type: 'jpeg', quality: 82 })); }
-        const pe = await page.evaluate(() => (window as any).__programErrors || []); errors.push(...pe);
-        return { out, total };
-      } finally { await page.close().catch(() => {}); }
-    };
-    const a = await shoot('4x5', [0.04, 0.32, 0.62, 0.97]);
-    const b = await shoot('9x16', [0.97]).catch(() => ({ out: [] as Buffer[], total: a.total }));
-    return { four: a.out, tall: b.out[0] || null, errors: [...new Set(errors)].slice(0, 5), dur: a.total };
-  }
+  const errors: string[] = [];
+  const dur = estDur(scene.vo?.text || '');
+  const role = scene.type === 'reveal' || scene.type === 'end' ? scene.type : 'program';
+  const mk = (h: string): any => toComposition({ ...p, scenes: [{ ...scene, type: role, props: { ...scene.props, html: h }, vo: { text: scene.vo?.text || '', duration: dur - 1.0 } as any, duration: dur }] } as Project);
+  const drawn = mk(html), empty = mk(EMPTY_PROGRAM);
+  const shoot = async (comp: any, format: Fmt, times: number[], png: number | null) => {
+    const page = await rig.browser.newPage({ viewport: { width: SAFE[format].W, height: SAFE[format].H } });
+    page.on('pageerror', (e) => errors.push(String(e.message)));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+    try {
+      await page.addInitScript((c) => { (window as any).__COMP__ = c; }, comp);
+      await page.goto(`${rig.base}/player.html?render=1&format=${format}&assetBase=/assets/`);
+      await page.waitForFunction(() => (window as any).ready, null, { timeout: 15000 });
+      await page.evaluate(() => (window as any).ready);
+      const total = await page.evaluate(() => (window as any).DUR as number);
+      const at = (f: number) => Math.min(total - 0.05, f * total);
+      const out: Buffer[] = [];
+      for (const f of times) { await page.evaluate((t) => (window as any).render(t), at(f)); out.push(await page.screenshot({ type: 'jpeg', quality: 82 })); }
+      let held: Buffer | null = null;
+      if (png != null) { await page.evaluate((t) => (window as any).render(t), at(png)); held = await page.screenshot({ type: 'png' }); }
+      errors.push(...(await page.evaluate(() => (window as any).__programErrors || [])));
+      return { out, held, total };
+    } finally { await page.close().catch(() => {}); }
+  };
+  const HELD = 0.9; // the held end state, before any exit
+  const [a, e45, b, e916] = await Promise.all([
+    shoot(drawn, '4x5', [0.04, 0.32, 0.62, 0.97], HELD), shoot(empty, '4x5', [], HELD),
+    shoot(drawn, '9x16', [0.97], HELD).catch(() => null), shoot(empty, '9x16', [], HELD).catch(() => null),
+  ]);
+  const failed = (fmt: string) => (e: any) => { slog('program', 'measure.failed', { id: scene.id, fmt, error: e?.message || String(e) }); return null; };
+  if (!a.held || !e45.held) slog('program', 'measure.skipped', { id: scene.id, drawn: !!a.held, empty: !!e45.held });
+  const c45 = a.held && e45.held ? await measure(rig, a.held, e45.held, '4x5').catch(failed('4x5')) : null;
+  const c916 = b?.held && e916?.held ? await measure(rig, b.held, e916.held, '9x16').catch(failed('9x16')) : null;
+  return { four: a.out, tall: b?.out[0] || null, errors: [...new Set(errors)].slice(0, 5), dur: a.total,
+    note: [compoNote(c45, '4x5'), compoNote(c916, '9x16')].filter(Boolean).join('\n'), issues: compoIssues(c45, '4x5') };
 }
 
 /** What the fact guard would say about this drawing, before a person or the critic sees it: invented ids, names and numbers cost a rewrite pass later, so they are repaired together with the design problems. */
@@ -214,12 +273,12 @@ async function draft(c: Ctx): Promise<{ html: string; text: string[] }> {
   return { html: sanitizeProgram(String(out.html || '')), text: Array.isArray(out.text) ? out.text.map(String) : [] };
 }
 
-async function review(c: Ctx, html: string, st: Stills, repair: boolean, guard: string[] = []) {
+async function review(c: Ctx, html: string, st: Stills, repair: boolean, must: string[] = []) {
   const blank = st.four.length < 4 || st.four.every((b) => b.length < 2500);
   if (blank) return { score: 0, problems: ['the scene did not render anything' + (st.errors.length ? `: ${st.errors.join(' | ')}` : '')], html: undefined as string | undefined, text: [] as string[], scores: {} as any };
   const content: any[] = [{ type: 'text', text: `${sceneBrief(c)}\n\nFRAMES of the scene rendered in the real player, at 4%, 32%, 62% and 97% of its length in 4:5 (the last is the held end frame)${st.tall ? ', then the held end frame in 9:16 (taller; the layout must still work)' : ''}:` }];
   for (const b of [...st.four, ...(st.tall ? [st.tall] : [])]) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b.toString('base64') } });
-  content.push({ type: 'text', text: `${st.errors.length ? `RUNTIME ERRORS: ${st.errors.join(' | ')}\n\n` : ''}${guard.length ? `FACT GUARD (the film is rejected unless the repair removes these; draw no invented ids, names, numbers or dates, and list every drawn word in "text"): ${guard.join(' | ')}\n\n` : ''}Its program:\n${html}\n\n${repair ? `Score it strictly, then repair EVERY problem and return the complete repaired program (and its "text") in html. You may redraw it entirely if the picture is weak, but keep the spoken line's meaning and the art direction. A repaired version must beat ${SHIP}.` : 'Score it strictly. Do not return html.'}` });
+  content.push({ type: 'text', text: `${st.errors.length ? `RUNTIME ERRORS: ${st.errors.join(' | ')}\n\n` : ''}${st.note ? `MEASURED from the rendered held frame (pixels of the drawing itself; the safe area is where nothing is hidden by the HUD or captions):\n${st.note}\n\n` : ''}${must.length ? `MUST FIX (a scene with these is sent back, and a fact-guard failure rejects the film; draw no invented ids, names, numbers or dates, list every drawn word in "text"): ${must.join(' | ')}\n\n` : ''}Its program:\n${html}\n\n${repair ? `Score it strictly, then repair EVERY problem and return the complete repaired program (and its "text") in html. You may redraw it entirely if the picture is weak, but keep the spoken line's meaning and the art direction. A repaired version must beat ${SHIP}.` : 'Score it strictly. Do not return html.'}` });
   const out = await callTool<any>({
     model: config.creativeModel, maxTokens: repair ? 14000 : 1500, operation: 'program_review', what: 'Reviewing a scene',
     system: `You are a strict senior motion-design critic looking at frames of a scene that was written as code. Judge only what you see. ${SHIP} means you would ship it; most first drafts are 5-7. Penalise generic work hard: grey boxes and arrows, a dashboard that any company could have, text that is small, clipped, overlapping or under the caption area, an empty first or last frame, motion that is not tied to the spoken words.\n${DESIGN_CRAFT}\n${PROGRAM_GUIDE}${brandBlock(c.p)}`,
@@ -237,18 +296,20 @@ async function authorScene(c: Ctx, rig: Rig, log: Log): Promise<{ html: string; 
   let cur = await timed('program', 'draft', { id: c.scene.id }, () => draft(c));
   if (!cur.html) return null;
   for (let round = 0; round < 2; round++) {
-    const guard = guardIssues(c.p, c.scene, cur.html, cur.text);
+    const facts = guardIssues(c.p, c.scene, cur.html, cur.text).map((m) => `FACT GUARD: ${m}`);
     const st = await timed('program', 'stills', { id: c.scene.id, round }, () => stillsOf(rig, c.p, c.scene, cur.html));
-    const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round === 0 || guard.length > 0, guard));
-    const cand: Cand = { html: cur.html, text: cur.text, score: rv.score, clean: guard.length === 0 };
+    const must = [...facts, ...st.issues];
+    const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round === 0 || must.length > 0, must));
+    // a badly composed scene counts a point less when versions are compared (a fact-guard failure still outranks everything)
+    const cand: Cand = { html: cur.html, text: cur.text, score: rv.score - (st.issues.length ? 1 : 0), clean: facts.length === 0 };
     // a version the fact guard would accept beats one it would reject, whatever the critic thinks of the pictures; then the higher score
     if (!best || (cand.clean && !best.clean) || (cand.clean === best.clean && cand.score > best.score)) best = cand;
-    slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), guard: guard.length, scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
-    if ((rv.score >= STOP && guard.length === 0) || round === 1 || !rv.html) break;
-    log(`Redrawing a scene after review (${rv.score.toFixed(1)}${guard.length ? ', fact guard' : ''}): ${[...guard, ...rv.problems].slice(0, 2).join('; ')}`);
+    slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), guard: facts.length, compo: st.issues.length, measured: st.note.split('\n')[0], scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
+    if ((rv.score >= STOP && must.length === 0) || round === 1 || !rv.html) break;
+    log(`Redrawing a scene after review (${rv.score.toFixed(1)}${must.length ? ', measured' : ''}): ${[...must, ...rv.problems].slice(0, 2).join('; ')}`);
     cur = { html: rv.html, text: rv.text.length ? rv.text : cur.text };
   }
-  return best && best.score > 0 ? { html: best.html, text: best.text, score: best.score } : null;
+  return best && best.score > -1 ? { html: best.html, text: best.text, score: best.score } : null;
 }
 
 /** Give every program scene its drawing: art-direct the film once, then author the scenes (a few at a time). */
@@ -294,4 +355,4 @@ export async function authorPrograms(pid: string, log: Log, only?: string[], ins
 
 const lineBreak = (t: string) => { const w = t.trim().split(/\s+/).filter(Boolean); const out: string[] = []; let cur = ''; for (const x of w) { if ((cur + ' ' + x).trim().length > 20 && cur) { out.push(cur); cur = x; } else cur = (cur + ' ' + x).trim(); } if (cur) out.push(cur); return out.slice(0, 3); };
 
-export { programText };
+export { programText, openRig, stillsOf };

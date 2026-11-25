@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '@truecut/config';
 import { launchBrowser } from '../src/render/browser';
+import { openRig, stillsOf } from '../src/design/program';
 
 // The sandbox repairs the mistakes authors kept making, so a frame is never broken by them.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -50,4 +51,23 @@ describe('scene program sandbox repairs', () => {
       expect(m.frame.w).toBeGreaterThan(1000);                   // a top-level svg fills the frame
     } finally { await browser.close(); srv.close(); fs.rmSync(assets, { recursive: true, force: true }); }
   }, 60000);
+});
+
+describe('composition measurement', () => {
+  const proj: any = { id: 'compotest', name: 'x', kind: 'ad', intake: { brandName: 'A', productName: 'A', accent: '#F47920' }, visuals: [], facts: [], brief: {}, style: { preset: 'editorial' }, scenes: [] };
+  const scene: any = { id: 's1', type: 'program', props: {}, vo: { text: 'hello there world' }, facts: [] };
+  const box = (css: string) => `<div style="position:absolute;${css};background:#d02;border-radius:12px"></div><script>window.seek=function(){}</script>`;
+
+  it('flags a small group pinned to a corner, with the numbers, and passes a large centred one', async () => {
+    const rig = await openRig(proj.id);
+    try {
+      const small = await stillsOf(rig, proj, scene, box('left:100px;top:200px;width:300px;height:120px'));
+      expect(small.note).toMatch(/4x5: the drawing's own pixels span x (9\d|10\d)-4\d\d, y (19\d|2\d\d)-3\d\d/); // within the 4px measuring grid
+      expect(small.issues.join(' ')).toMatch(/COMPOSITION/);
+      expect(small.issues.join(' ')).toMatch(/only 3\d\d×1\d\dpx/);
+      const big = await stillsOf(rig, proj, scene, box('left:120px;top:250px;width:840px;height:700px'));
+      expect(big.note).toMatch(/of the safe height/);
+      expect(big.issues).toEqual([]);
+    } finally { await rig.close(); }
+  }, 90000);
 });

@@ -6,6 +6,7 @@
 //      the exact line being spoken.
 //   3. the look-and-fix loop: render the real scene (4:5 over time, plus the 9:16 end frame), score it on a rubric that
 //      asks whether it could only be THIS company's, repair what's flagged, keep the better version.
+import { wrongProduct, logoTone, toneNote } from './pictures';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -418,11 +419,12 @@ async function authorProgramsInner(pid: string, log: Log, only?: string[], instr
   let concept = (p as any).motionConcept as MotionConcept | undefined;
   if (!concept || !only) { try { concept = await artDirect(pid, log); } catch (e: any) { log('Art direction failed, drawing scenes without it: ' + e.message); concept = concept || { concept: p.brief?.concept || '', world: '', motifs: [], motion: { personality: 'premium', easing: 'cubic-bezier(.2,.8,.2,1)', pace: 'measured' }, type: '', colour: '', avoid: [], scenes: [] }; } }
   p = await getProject(pid);
+  const tones = new Map<string, string>(); for (const v of p.visuals.filter((x) => x.kind === 'logo' && x.use)) tones.set(v.id, toneNote(await logoTone(projectPath(pid, v.file))));
   const assetsFor = (s: Scene, entry?: MotionConcept['scenes'][number]) => {
     // a reveal or end card also gets the best real pictures to work from: the logo, a person, and the leading screenshots (a hero shot often holds the product's face or mark, to crop)
-    const pics = isRole(s) ? p.visuals.filter((v) => v.use && (v.kind === 'screenshot' || v.kind === 'image')).slice(0, 2).map((v) => v.id) : [];
+    const pics = isRole(s) ? p.visuals.filter((v) => v.use && !wrongProduct(v.description) && (v.kind === 'screenshot' || v.kind === 'image')).slice(0, 2).map((v) => v.id) : [];
     const ids = [...new Set([entry?.asset, ...Object.values((s.props?.assets as Record<string, string>) || {}), p.intake.logoVisual, p.intake.avatarVisual, ...pics].filter(Boolean) as string[])];
-    return ids.map((id) => p.visuals.find((v) => v.id === id)).filter(Boolean).slice(0, 4).map((v: any) => ({ name: v.kind === 'logo' ? 'logo' : v.kind === 'avatar' ? 'person' : `shot_${v.id}`, id: v.id, desc: `${v.kind}, ${v.w}×${v.h}${v.description ? ', ' + v.description : ''}`, file: v.file }));
+    return ids.map((id) => p.visuals.find((v) => v.id === id)).filter((v) => v && !wrongProduct(v.description)).slice(0, 4).map((v: any) => ({ name: v.kind === 'logo' ? 'logo' : v.kind === 'avatar' ? 'person' : `shot_${v.id}`, id: v.id, desc: `${v.kind}, ${v.w}×${v.h}${v.description ? ', ' + v.description : ''}${tones.get(v.id) || ''}`, file: v.file }));
   };
   const queue = [...todo]; let done = 0;
   const rig = await openRig(pid);

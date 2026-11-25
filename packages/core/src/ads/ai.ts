@@ -11,6 +11,7 @@ import { verifyFact, numbersIn, checkScenes } from '@truecut/shared/facts';
 import type { Fact, Project, Question, Scene, Visual } from '@truecut/shared/types';
 import { SCENE_TYPES } from '@truecut/engine/timeline.js';
 import { sanitizeProgram } from '@truecut/engine/program.js';
+import { wrongProduct } from '../design/pictures';
 import { programsEnabled, authorPrograms, MAX_PROGRAMS } from '../design/program';
 import { sanitizeMarkup } from '@truecut/engine/talk.js';
 import { timed } from '../system/log';
@@ -113,7 +114,8 @@ const ANALYZE_TOOL = {
       visuals: { type: 'array', items: { type: 'object', required: ['id', 'description'], properties: {
         id: { type: 'string' }, description: { type: 'string' }, bestFor: { type: 'string', description: 'which scene type it suits' },
         focus: { type: ['object', 'null'], properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } }, description: 'normalised 0-1 box of the most telling region' },
-        kind: { type: 'string', enum: ['screenshot', 'image', 'logo', 'avatar'] } } } },
+        kind: { type: 'string', enum: ['screenshot', 'image', 'logo', 'avatar'] },
+        usable: { type: 'boolean', description: 'false when the picture shows a DIFFERENT product or company than the one this video is about (a library capture mislabelled with this site, another brand\'s hero), or is unrelated. It is then never put in the video.' } } } },
       questions: { type: 'array', description: '3-7 questions only the customer can answer (audience, goal, proof they can share, offer, what to avoid…)', items: { type: 'object', required: ['question'], properties: {
         question: { type: 'string' }, why: { type: 'string' }, suggested: { type: 'string', description: 'best-guess default answer' } } } },
     },
@@ -152,7 +154,7 @@ export async function analyze(pid: string, log: Log) {
       if (fromShot && shotText) fact.where = `screenshot ${f.where}`;
       return fact;
     })];
-    for (const v of out.visuals || []) { const vv = pp.visuals.find((x) => x.id === v.id); if (vv) { vv.description = v.description; vv.bestFor = v.bestFor; if (v.focus && v.focus.w > 0) vv.focus = v.focus; if (v.kind) vv.kind = v.kind; } }
+    for (const v of out.visuals || []) { const vv = pp.visuals.find((x) => x.id === v.id); if (vv) { vv.description = v.description; vv.bestFor = v.bestFor; if (v.focus && v.focus.w > 0) vv.focus = v.focus; if (v.kind) vv.kind = v.kind; if (v.usable === false || wrongProduct(v.description)) vv.use = false; } }
     const answered = new Map(pp.questions.map((q) => [q.question, q.answer]));
     pp.questions = (out.questions || []).map((q: any): Question => ({ id: 'q' + newId().slice(0, 5), question: q.question, why: q.why || '', suggested: q.suggested || '', answer: answered.get(q.question) || '' }));
     const i = pp.intake; const pr = out.product || {};
@@ -212,7 +214,7 @@ const STORY_TOOL = {
 function storyContext(p: Project) {
   const i = p.intake;
   const facts = p.facts.filter((f) => f.approved && f.status !== 'rejected').map((f) => `${f.id} [${f.kind}${f.status === 'verified' ? '' : ', unverified'}] ${f.statement}${f.value != null && f.value !== '' ? ` (value: ${f.value})` : ''} — quote: "${f.quote}"`).join('\n');
-  const vis = p.visuals.filter((v) => v.use).map((v) => `${v.id} · ${v.kind} · ${v.w}x${v.h} · ${v.description || v.origin}${v.focus ? ` · focus ${JSON.stringify(v.focus)}` : ''}`).join('\n');
+  const vis = p.visuals.filter((v) => v.use && !wrongProduct(v.description)).map((v) => `${v.id} · ${v.kind} · ${v.w}x${v.h} · ${v.description || v.origin}${v.focus ? ` · focus ${JSON.stringify(v.focus)}` : ''}`).join('\n');
   const qa = p.questions.filter((q) => q.answer || q.suggested).map((q) => `Q: ${q.question}\nA: ${q.answer || q.suggested}`).join('\n');
   const ang = p.angles.find((a) => a.id === p.angleId);
   const angleTxt = ang ? `\nCHOSEN CREATIVE ANGLE (build the whole story around it)\nTitle: ${ang.title}\nHook: ${ang.hook}\nStructure: ${ang.structure}\nWhy: ${ang.why}\n` : '';

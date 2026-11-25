@@ -88,3 +88,33 @@ describe.skipIf(!dbReady)('reading a brief', () => {
     expect((await getProject(p.id)).intake.request).toBe('');
   });
 });
+
+import { wrongProduct } from '../src/design/pictures';
+describe('pictures that must not reach a scene', () => {
+  it('flags a capture the analysis called another product, and keeps the right ones', () => {
+    expect(wrongProduct('The Grab hero (\'Grab the bug\'), a different product. Do not use.')).toBe(true);
+    expect(wrongProduct("An Agent Wiki 'four screens' demo, a different product that is mislabelled as Scribe")).toBe(true);
+    expect(wrongProduct('Scribe product hero. It is not relevant to the Grab ad.')).toBe(true);
+    expect(wrongProduct('The Scribe hero. Headline: One notetaker for every meeting.')).toBe(false);
+    expect(wrongProduct(undefined)).toBe(false);
+  });
+});
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { logoTone, toneNote } from '../src/design/pictures';
+import { ffmpeg } from '../src/render/media';
+describe('logo tone', () => {
+  it('knows a white logo from a dark one, so a scene never puts it on a surface it vanishes on', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tone-'));
+    try {
+      for (const [name, colour, want] of [['w.png', 'white', 'light'], ['k.png', 'black', 'dark'], ['o.png', '0xF47920', 'mixed']] as const) {
+        await ffmpeg(['-f', 'lavfi', '-i', `color=c=${colour}:s=64x32`, '-frames:v', '1', path.join(dir, name)]);
+        expect(await logoTone(path.join(dir, name))).toBe(want);
+      }
+      expect(toneNote('light')).toMatch(/only on a dark surface/);
+      expect(toneNote('mixed')).toBe('');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});

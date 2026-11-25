@@ -29,7 +29,7 @@ import { useBuiltins, chooseSkills, skillBlock, projectSkills, toggleSkill } fro
 import type { Angle, ChatMsg, FormatId, Project } from '@truecut/shared/types';
 
 import { slog } from '../system/log';
-import { programsEnabled } from '../design/program';
+import { programsEnabled, authorPrograms } from '../design/program';
 import { briefCandidate, readBrief, briefSummary, briefBlock } from './brief';
 import { normalizeForm, FORM_SPEC, ASK_GUIDE } from './form';
 import { detectSources, type Attachment } from '@truecut/shared/detect';
@@ -146,6 +146,8 @@ async function turnInner(pid: string, a: Action, jobId: string) {
       await post(pid, { role: 'nick', text: briefSummary(await getProject(pid)) }); return intake(pid, [...found, { kind: 'text', label: 'Your brief', ref: text }], '', jobId, true);
     }
   }
+  // Pictures dropped into a video that already has scenes ("this is Scribe's logo") are added to it. They do not restart the reading of sources and the questions.
+  if (a.type === 'message' && p.scenes.length && found.length && found.every((f) => f.kind === 'upload' && IMAGE.test(f.label))) return addPictures(pid, found, text, jobId);
   if (found.length) return intake(pid, found, text, jobId);
   if (!p.sources.length) {
     // just notes, no links: treat substantial text as a source
@@ -154,6 +156,33 @@ async function turnInner(pid: string, a: Action, jobId: string) {
     return;
   }
   return interpret(pid, text, jobId);
+}
+
+const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
+const SAYS_LOGO = /\b(logo|logomark|wordmark|brand ?mark)\b/i;
+
+/** The scenes that show the brand's mark: the reveal and end card, and any drawn scene that already uses the logo. */
+const logoScenes = (p: Project) => p.scenes.filter((s) => s.type === 'reveal' || s.type === 'end' || (s.type === 'program' && /data-asset=["']logo["']/.test(String(s.props?.html || '')))).map((s) => s.id);
+const LOGO_RULE = 'Use the REAL logo: the asset named "logo", with <img data-asset="logo">, exactly as it is. Never redraw, recolour, restyle or imitate it, and never draw your own mark for the brand.';
+
+/** Pictures added to a video already under way. A logo goes where the brand shows; any other picture is added to the pool for the next draw. Nothing is re-read and no question is asked again. */
+async function addPictures(pid: string, items: Attachment[], text: string, jobId: string) {
+  const pr = await progress(pid, jobId, 'Adding your picture');
+  const before = new Set((await getProject(pid)).visuals.map((v) => v.id));
+  for (const it of items) { await pr.step(`Reading ${it.label}`); try { await ingestStoredUpload(pid, it.ref); } catch (e: any) { await pr.fail(e.message); } }
+  const fresh = (await getProject(pid)).visuals.filter((v) => !before.has(v.id));
+  if (!fresh.length) { await pr.finish("Couldn't read that"); await post(pid, { role: 'nick', text: "I couldn't read that picture. Try a PNG or JPG." }); return; }
+  const isLogo = SAYS_LOGO.test(text) || fresh.some((v) => v.kind === 'logo');
+  await updateProject(pid, (pp) => {
+    for (const v of pp.visuals.filter((x) => fresh.some((f) => f.id === x.id))) { v.use = true; if (isLogo) { v.kind = 'logo'; v.description = `The brand's own logo, supplied by the customer. Use it exactly as it is.`; } }
+    if (isLogo) pp.intake.logoVisual = fresh[0].id;
+  });
+  if (!isLogo) { await pr.finish('Added'); await post(pid, { role: 'nick', text: `Added ${fresh.length > 1 ? `${fresh.length} pictures` : 'the picture'} to this video's library. Tell me which scene should use ${fresh.length > 1 ? 'them' : 'it'} (“put it in scene 3”) and I'll redraw that scene.`, replies: ['Use it in the reveal', 'Use it in the last scene'] }); return; }
+  const ids = logoScenes(await getProject(pid));
+  await pr.step(`Putting your logo into ${ids.length} scene${ids.length === 1 ? '' : 's'}`);
+  if (programsEnabled() && ids.length) await authorPrograms(pid, sublog(pr), ids, LOGO_RULE).catch((e: any) => pr.fail(e.message));
+  await pr.finish('Logo in place');
+  await post(pid, { role: 'nick', text: `Using your logo exactly as you gave it, in the ${ids.length} scene${ids.length === 1 ? '' : 's'} where the brand shows. It's in the preview now. Nothing else changed.`, replies: ['Render it', 'Make the logo bigger', 'Try another look'] });
 }
 
 /** The same site or path once: the composer attaches a pasted link and the text still contains it. */
@@ -570,6 +599,12 @@ async function interpret(pid: string, text: string, jobId: string) {
     if (ac.do === 'set_brief' && ac.brief) { await updateProject(pid, (pp) => { Object.assign(pp.intake, ac.brief); }); changed = true; }
     if (ac.do === 'set_direction' && ac.preset) { await setDirection(pid, ac.preset, jobId, true); }
     if (ac.do === 'set_caption_style' && ac.captionStyle) await setCaptionStyle(pid, ac.captionStyle);
+    if (ac.do === 'revise_scene' && ac.logo) {
+      const ids = logoScenes(await getProject(pid)); const pr = await progress(pid, jobId, 'Using the real logo');
+      await pr.step(`Redrawing ${ids.length} scene${ids.length === 1 ? '' : 's'} with the logo file`);
+      if (programsEnabled() && ids.length) await authorPrograms(pid, sublog(pr), ids, LOGO_RULE).catch((e: any) => pr.fail(e.message));
+      await pr.finish('Logo in place'); changed = true; continue;
+    }
     if (ac.do === 'match_brand') await matchBrand(pid, ac.instruction || '', jobId);
     if (ac.do === 'use_skill' || ac.do === 'drop_skill' || ac.do === 'list_skills') await skillAction(pid, ac.do, ac.skill);
     if (ac.do === 'propose_angles') { const angles = await proposeAngles(pid); await updateProject(pid, (pp) => { pp.angles = angles; }); await post(pid, { role: 'nick', text: 'Fresh angles:', cards: [{ kind: 'angles' }] }); }
@@ -748,6 +783,12 @@ function rules(text: string, p: Project): { reply: string; actions: any[] } | nu
   const sk = t.match(/^\/skill\s+(off\s+)?([\w-]+)$/) || t.match(/^(?:use|apply|follow)\s+(?:the\s+)?([\w-]+)\s+skill$/) || t.match(/^(drop|remove|stop using)\s+(?:the\s+)?([\w-]+)\s+skill$/);
   if (sk) { const off = /^\/skill\s+off|^(drop|remove|stop)/.test(t); return { reply: '', actions: [{ do: off ? 'drop_skill' : 'use_skill', skill: sk[sk.length - 1] }] }; }
   if (/^\/brand\b/.test(t) || /\b(match|use|follow|read|learn)\b.{0,25}\b(our|my|their|the company'?s?|the brand'?s?)\b.{0,12}\b(brand|visual language|look and feel|identity)\b/.test(t)) return { reply: '', actions: [{ do: 'match_brand', instruction: t.replace(/^\/brand\s*/, '') }] };
+  // "the logo doesn't match": redrawing the brand's look will not fix a logo that was never the real one. With a real logo on file, redraw the scenes that show it with that file; without one, say so and ask for it.
+  if (p.scenes.length && SAYS_LOGO.test(t) && /\b(not|n'?t|wrong|off|different|incorrect|fake|bad|doesn'?t|do not|don'?t)\b.{0,30}\b(match|right|real|correct|look|logo)\b|\b(wrong|incorrect|fake|not (the )?real)\b/.test(t)) {
+    const lg = p.visuals.find((v) => v.id === p.intake.logoVisual && v.kind === 'logo') || p.visuals.find((v) => v.kind === 'logo' && v.use);
+    if (!lg) return { reply: "You're right: I couldn't find this brand's logo on the site, so the scenes show a drawn imitation of it. Drop the logo file here (PNG, JPG, or SVG exported as PNG) and I'll use it exactly as it is, in the reveal and the end card.", actions: [] };
+    return { reply: '', actions: [{ do: 'revise_scene', scene: 0, instruction: LOGO_RULE, logo: true }] };
+  }
   const cap = captionStyleFrom(t);
   if (cap && !/\b(on|off)\b/.test(t)) return { reply: '', actions: [{ do: 'set_caption_style', captionStyle: cap }] };
   const dir = directionFrom(t);

@@ -185,7 +185,7 @@ export function mount(root, comp, opts = {}) {
   // ── scenes ──
   const shared = { markers: [] };
   const waits = []; // things a scene needs before its first frame (a program's fonts and assets, its sandbox loading)
-  const ctx = { W, H: SH, CC, ST, TALL, SQUARE, S, brand, assetUrl, shared, cam, F, seed, fontBase: opts.fontBase || './fonts/', wait: (pr) => { waits.push(pr); return pr; }, hudPos: () => ({ x: 64 + 26, y: topSafe - 26 + 26 }) };
+  const ctx = { W, H: SH, CC, ST, TALL, SQUARE, S, brand, assetUrl, shared, cam, F, seed, fontBase: opts.fontBase || './fonts/', format: opts.format || '4x5', wait: (pr) => { waits.push(pr); return pr; }, hudPos: () => ({ x: 64 + 26, y: topSafe - 26 + 26 }) };
   const built = L.scenes.map((s, i) => {
     const e = mk(cam, 'div', 'sc');
     const fn = SCENES[s.type] || SCENES.headline;
@@ -840,6 +840,8 @@ export const SCENES = {
     fr.setAttribute('sandbox', 'allow-scripts'); fr.setAttribute('scrolling', 'no'); fr.setAttribute('title', 'scene');
     Object.assign(fr.style, { position: 'absolute', left: 0, top: 0, width: W + 'px', height: H + 'px', border: '0', background: 'transparent', colorScheme: 'normal' });
     box.appendChild(fr);
+    // the composition is measured from a render; if the drawing's weight sits off the middle of the safe area, the whole scene is moved by the measured amount (per format)
+    const shift = Number(p.shift && p.shift[c.format]) || 0; if (shift) fr.style.transform = `translateY(${Math.max(-400, Math.min(400, shift))}px)`;
     const waitFor = new Map(); let seq = 0; let isReady = false; const errors = [];
     const onMsg = (ev) => {
       const m = ev.data; if (ev.source !== fr.contentWindow || !m || m.tc !== 1) return;
@@ -862,7 +864,7 @@ export const SCENES = {
       }
       const assets = {};
       for (const [name, id] of Object.entries(p.assets || {})) { try { assets[name] = await toData(assetUrl(id)); } catch { /* an unreadable asset is simply absent */ } }
-      const P = { W, H, CC, ids: Object.fromEntries(Object.entries(p.assets || {}).map(([n, id]) => [id, n])), dur: sc.dur + info.off, seed: (seed + info.index * 977) >>> 0, words, assets, safe: { top: (TALL ? ST + 70 : 140), bottom: H - (TALL ? 540 : 260), left: 60, right: W - 60 }, fonts: programFonts(S).flatMap(({ fam, files }) => files.map(([w]) => `${w} 20px "${fam}"`)) };
+      const P = { W, H, CC, ids: Object.fromEntries(Object.entries(p.assets || {}).map(([n, id]) => [id, n])), dur: sc.dur + info.off, seed: (seed + info.index * 977) >>> 0, words, assets, safe: { top: (TALL ? ST + 70 : 140), bottom: H - (TALL ? 570 : 290), left: 60, right: W - 60 }, fonts: programFonts(S).flatMap(({ fam, files }) => files.map(([w]) => `${w} 20px "${fam}"`)) };
       fr.srcdoc = programDoc(p.html || '', P, { accent: S.palette.accent, accent2: S.palette.accent2, ink: S.palette.ink, muted: S.palette.muted, bg: S.palette.bg, bg2: S.palette.bg2, card: S.palette.card, line: S.palette.line, accentInk: S.accentInk, fonts: S.fonts }, fontData);
       await ready.p;
     })();

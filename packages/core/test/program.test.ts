@@ -42,4 +42,12 @@ describe('scene programs', () => {
     const bad = { ...base, scenes: [{ id: 's', type: 'program', props: { html: '<script>window.seek=function(){}</script>', text: ['Saves 73% of time'] }, facts: [] }] };
     expect(checkScenes(bad).some((i: any) => i.level === 'error')).toBe(true);
   });
+  it('ignores layout metadata (the measured shift, the asset map) but still catches a number the scene draws', () => {
+    const base: any = { id: 'p1', name: 'x', kind: 'ad', stage: 'storyboard', facts: [], visuals: [], sources: [], questions: [], intake: {}, product: {}, scenes: [] };
+    const html = '<svg><text>Hello</text></svg><script>window.seek=function(){}</script>';
+    const ok = { ...base, scenes: [{ id: 's', type: 'program', props: { html, text: ['Hello'], shift: { '4x5': 188, '9x16': 129 }, assets: { logo: 'v123' } }, facts: [] }] };
+    expect(checkScenes(ok).filter((i: any) => i.level === 'error')).toEqual([]);
+    const bad = { ...base, scenes: [{ id: 's', type: 'end', props: { html, text: ['Saves 73%'], shift: { '4x5': 188 } }, facts: [] }] };
+    expect(checkScenes(bad).some((i: any) => i.level === 'error' && /73/.test(i.message))).toBe(true);
+  });
 });

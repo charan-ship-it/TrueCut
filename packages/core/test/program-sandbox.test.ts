@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '@truecut/config';
 import { launchBrowser } from '../src/render/browser';
-import { openRig, stillsOf } from '../src/design/program';
+import { openRig, stillsOf, framed } from '../src/design/program';
 
 // The sandbox repairs the mistakes authors kept making, so a frame is never broken by them.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -62,7 +62,7 @@ describe('composition measurement', () => {
     const rig = await openRig(proj.id);
     try {
       const small = await stillsOf(rig, proj, scene, box('left:100px;top:200px;width:300px;height:120px'));
-      expect(small.note).toMatch(/4x5: the drawing's own pixels span x (9\d|10\d)-4\d\d, y (19\d|2\d\d)-3\d\d/); // within the 4px measuring grid
+      expect(small.note).toMatch(/4x5: the strong content .* spans x (9\d|10\d)-4\d\d, y (19\d|2\d\d)-3\d\d/); // within the 4px measuring grid
       expect(small.issues.join(' ')).toMatch(/COMPOSITION/);
       expect(small.issues.join(' ')).toMatch(/only 3\d\d×1\d\dpx/);
       const big = await stillsOf(rig, proj, scene, box('left:120px;top:250px;width:840px;height:700px'));
@@ -70,4 +70,30 @@ describe('composition measurement', () => {
       expect(big.issues).toEqual([]);
     } finally { await rig.close(); }
   }, 90000);
+
+  it('counts what carries the eye, not faint decoration: a big faint card with the strong content in the top third is flagged', async () => {
+    const rig = await openRig(proj.id);
+    try {
+      const faintCard = '<div style="position:absolute;left:80px;top:260px;width:920px;height:760px;background:rgba(0,0,0,.14);border-radius:24px"></div>';
+      const strongTop = '<div style="position:absolute;left:80px;top:200px;width:900px;height:200px;background:#d02;border-radius:24px"></div>';
+      const lopsided = await stillsOf(rig, proj, scene, `${faintCard}${strongTop}<script>window.seek=function(){}</script>`);
+      expect(lopsided.note).toMatch(/Everything visible, faint parts included, spans y (19\d|2\d\d)-10\d\d/); // the faint card makes the visible box tall...
+      expect(lopsided.issues.join(' ')).toMatch(/COMPOSITION/);                                       // ...but the weight is all at the top, so it is flagged
+      const balanced = await stillsOf(rig, proj, scene, `${faintCard}<div style="position:absolute;left:120px;top:300px;width:840px;height:640px;background:#d02;border-radius:24px"></div><script>window.seek=function(){}</script>`);
+      expect(balanced.issues).toEqual([]);
+    } finally { await rig.close(); }
+  }, 90000);
+
+  it('re-centres a group that sits off the middle by the measured amount, in the player, and keeps it inside the safe area', async () => {
+    const rig = await openRig(proj.id);
+    try {
+      const html = box('left:120px;top:200px;width:840px;height:200px'); // strong content pinned near the top
+      const before = await stillsOf(rig, proj, scene, html);
+      expect(before.note).toMatch(/centres 3\d\dpx above/);
+      const after = await framed(rig, proj, scene, html);
+      expect(after.shift['4x5']).toBeGreaterThan(300);                     // moved down by roughly the measured offset
+      const off = Number(/centres (\d+)px/.exec(after.note)![1]);
+      expect(off).toBeLessThan(30);                                          // and now measures as centred
+    } finally { await rig.close(); }
+  }, 120000);
 });

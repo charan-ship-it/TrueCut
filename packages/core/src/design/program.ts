@@ -53,7 +53,7 @@ CRAFT FOR PROGRAMS (in addition to the craft guide)
 - Do not put a wordmark, title or logo inside a dark window, terminal or app-frame box unless the art direction calls for one: it reads as a placeholder. Identity (a name, a logo, a face) is shown by itself, large, in the brand's own type and colours.
 - Pictures: show one of YOUR ASSETS with <img data-asset="logo" style="width:200px"> (the name from the assets list), or draw it into a canvas with TC.img('logo'). NEVER an https URL or a file path in src: the sandbox blocks it and the frame shows a broken-image icon.
 - NO INVENTED DATA, including in mock UI. Do not write any identifier, ticket or issue ID, order number, username, person or company name, date, price, count or percentage that is not in the approved facts. A mock row or card uses words from the facts or the product's own vocabulary, and bars, dots and lines stand in for everything else. Do not write numbers into a mock UI at all unless a fact gives them. An invented "ABC-1234" costs the film a rewrite.
-- Composition is MEASURED from your rendered held frame and a scene that fails is sent back: build ONE group centred on TC.CC (within about 160px) that fills at least 60% of the safe height and most of the safe width, with content in all three thirds of the safe area. A scene pinned to the top-left or the top half is a failure. Give things real size: cards 600px+ wide and 200px+ tall, hero type 100px+, icons 40px+. Spend the height: stack the idea vertically (a headline, then the picture, then its payoff) instead of one thin row.
+- Composition is MEASURED from your rendered held frame and a scene that fails is sent back. The player re-centres your group vertically by the measured amount, so do not fuss over exact y positions; what you must get right is SIZE, FILL and weight in all three thirds: build ONE group centred on TC.CC (within about 160px) that fills at least 60% of the safe height and most of the safe width, with content in all three thirds of the safe area. A scene pinned to the top-left or the top half is a failure. Give things real size: cards 600px+ wide and 200px+ tall, hero type 100px+, icons 40px+. Spend the height: stack the idea vertically (a headline, then the picture, then its payoff) instead of one thin row.
 - Icons: an inline <svg> in a row needs width and height attributes (the player gives one a default if you forget, but set them) and sits beside its label with gap, never absolute inside a tag. A top-level <svg> (a direct child of the page) fills the frame.
 - Performance: seek runs once per frame at 30fps for up to ~7s: keep it light (no per-frame allocation storms; under ~2,000 canvas draw calls per frame).
 `;
@@ -114,7 +114,7 @@ const PROGRAM_TOOL = {
   } },
 };
 
-type Stills = { four: Buffer[]; tall: Buffer | null; errors: string[]; dur: number; note: string; issues: string[] };
+type Stills = { four: Buffer[]; tall: Buffer | null; errors: string[]; dur: number; note: string; issues: string[]; compo: Record<string, Compo | null> };
 
 /** A tiny server for the real player: the engine at /, the project's own files at /assets/. */
 function serve(projectDir: string) {
@@ -139,9 +139,12 @@ async function openRig(pid: string): Promise<Rig> {
 }
 
 // ───────────────────────── measuring the composition ─────────────────────────
-/** Where the drawing's own pixels are, measured from a render: the frame with the drawing minus the same frame with an empty program. */
-export type Compo = { bbox: [number, number, number, number]; fillW: number; fillH: number; offset: number; bands: [number, number, number]; coverage: number; fullBleed: boolean; blank: boolean; mid: number };
-const SAFE = { '4x5': { top: 140, bottom: 1090, left: 60, right: 1020, W: 1080, H: 1350 }, '9x16': { top: 320, bottom: 1380, left: 60, right: 1020, W: 1080, H: 1920 } } as const;
+/** Where the drawing's own pixels are, measured from a render: the frame with the drawing minus the same frame with an empty program.
+ *  Two things are measured. VISIBLE: anything that differs at all (a faint card edge counts). STRONG: content that actually carries the eye
+ *  (bright type, solid shapes); the box, the centre and the balance are taken from it, weighted by how strong each pixel is. */
+export type Compo = { bbox: [number, number, number, number]; sbox: [number, number, number, number]; fillW: number; fillH: number; offset: number; bands: [number, number, number]; coverage: number; fullBleed: boolean; blank: boolean; mid: number };
+// must match what the player gives a program as TC.safe (runtime.js): the HUD above, the (up to two-line) captions below
+const SAFE = { '4x5': { top: 140, bottom: 1060, left: 60, right: 1020, W: 1080, H: 1350 }, '9x16': { top: 320, bottom: 1350, left: 60, right: 1020, W: 1080, H: 1920 } } as const;
 type Fmt = keyof typeof SAFE;
 const EMPTY_PROGRAM = '<div></div><script>window.seek=function(){}</script>';
 
@@ -151,39 +154,42 @@ async function measure(rig: Rig, drawn: Buffer, empty: Buffer, fmt: Fmt): Promis
     await page.goto('about:blank');
     // the worker runs this file through tsx/esbuild, which wraps named functions in a __name helper that does not exist inside the page they are sent to
     await page.evaluate('window.__name = (f) => f');
-    const r = await page.evaluate(async ({ a, b, W, H, safe, thr }) => {
+    const r = await page.evaluate(async ({ a, b, W, H, safe, vis, strong }) => {
       const K = 4, w = Math.round(W / K), h = Math.round(H / K);
       const px = async (u: string) => { const bm = await createImageBitmap(await (await fetch(u)).blob()); const c = new OffscreenCanvas(w, h); const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bm, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; };
       const A = await px(a), B = await px(b);
-      const rows = new Uint16Array(h), cols = new Uint16Array(w); let n = 0;
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) > thr) { rows[y]++; cols[x]++; n++; } }
-      let x0 = w, x1 = -1, y0 = h, y1 = -1; // robust box: a lone stray pixel in a row or column does not count
-      for (let y = 0; y < h; y++) if (rows[y] > 2) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-      for (let x = 0; x < w; x++) if (cols[x] > 2) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+      const rv = new Uint16Array(h), cv = new Uint16Array(w), rs = new Uint16Array(h), cs = new Uint16Array(w), rw = new Float64Array(h);
+      let nv = 0, ns = 0, sw = 0, swy = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4; const d = Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]);
+        if (d > vis) { rv[y]++; cv[x]++; nv++; }
+        if (d > strong) { rs[y]++; cs[x]++; ns++; const wt = Math.min(d, 450) / 450; rw[y] += wt; sw += wt; swy += wt * y; }
+      }
+      const box = (rows: Uint16Array, cols: Uint16Array) => { let x0 = w, x1 = -1, y0 = h, y1 = -1; for (let y = 0; y < h; y++) if (rows[y] > 2) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); } for (let x = 0; x < w; x++) if (cols[x] > 2) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); } return [x0, x1, y0, y1]; };
       const s0 = Math.round(safe.top / K), s1 = Math.round(safe.bottom / K), third = (s1 - s0) / 3; const bands = [0, 0, 0]; let inSafe = 0;
-      for (let y = s0; y < s1; y++) { bands[Math.min(2, Math.floor((y - s0) / third))] += rows[y]; inSafe += rows[y]; }
-      return { n, w, h, x0, x1, y0, y1, bands, inSafe, K };
-    }, { a: 'data:image/png;base64,' + drawn.toString('base64'), b: 'data:image/png;base64,' + empty.toString('base64'), W: safe.W, H: safe.H, safe, thr: 40 });
-    const blank = r.x1 < 0 || r.y1 < 0;
-    const bbox: [number, number, number, number] = blank ? [0, 0, 0, 0] : [r.x0 * r.K, r.y0 * r.K, (r.x1 + 1) * r.K, (r.y1 + 1) * r.K];
-    const sh = safe.bottom - safe.top, sw = safe.right - safe.left, mid = (safe.top + safe.bottom) / 2;
-    const tot = Math.max(1, r.inSafe); const coverage = r.n / (r.w * r.h);
-    return { bbox, fillW: blank ? 0 : (bbox[2] - bbox[0]) / sw, fillH: blank ? 0 : (bbox[3] - bbox[1]) / sh, offset: blank ? 0 : (bbox[1] + bbox[3]) / 2 - mid,
-      bands: [r.bands[0] / tot, r.bands[1] / tot, r.bands[2] / tot], coverage, fullBleed: coverage > 0.6, blank, mid };
+      for (let y = s0; y < s1; y++) { bands[Math.min(2, Math.floor((y - s0) / third))] += rw[y]; inSafe += rw[y]; }
+      return { K, w, h, nv, ns, vb: box(rv, cv), sb: box(rs, cs), bands, inSafe, cy: sw ? (swy / sw) * K : 0 };
+    }, { a: 'data:image/png;base64,' + drawn.toString('base64'), b: 'data:image/png;base64,' + empty.toString('base64'), W: safe.W, H: safe.H, safe, vis: 40, strong: 150 });
+    const scale = (b: number[]): [number, number, number, number] => (b[1] < 0 || b[3] < 0 ? [0, 0, 0, 0] : [b[0] * r.K, b[2] * r.K, (b[1] + 1) * r.K, (b[3] + 1) * r.K]);
+    const bbox = scale(r.vb), sbox = scale(r.sb); const blank = r.vb[1] < 0 && r.sb[1] < 0;
+    const sh = safe.bottom - safe.top, sw = safe.right - safe.left, mid = (safe.top + safe.bottom) / 2; const tot = Math.max(1e-6, r.inSafe);
+    const hasStrong = r.sb[1] >= 0; const strongCoverage = r.ns / (r.w * r.h);
+    return { bbox, sbox, fillW: hasStrong ? (sbox[2] - sbox[0]) / sw : 0, fillH: hasStrong ? (sbox[3] - sbox[1]) / sh : 0, offset: hasStrong ? r.cy - mid : 0,
+      bands: [r.bands[0] / tot, r.bands[1] / tot, r.bands[2] / tot], coverage: r.nv / (r.w * r.h), fullBleed: strongCoverage > 0.5, blank, mid };
   } finally { await page.close().catch(() => {}); }
 }
 
 const pc = (x: number) => `${Math.round(x * 100)}%`;
 const compoNote = (m: Compo | null, fmt: Fmt) => !m ? '' : m.blank ? `${fmt}: the drawing adds nothing visible to the frame.` : m.fullBleed ? `${fmt}: the drawing covers the whole frame (full-bleed).`
-  : `${fmt}: the drawing's own pixels span x ${m.bbox[0]}-${m.bbox[2]}, y ${m.bbox[1]}-${m.bbox[3]} (${m.bbox[2] - m.bbox[0]}×${m.bbox[3] - m.bbox[1]}px): ${pc(m.fillW)} of the safe width and ${pc(m.fillH)} of the safe height; its centre is ${Math.abs(Math.round(m.offset))}px ${m.offset < 0 ? 'above' : 'below'} the middle of the safe area (y=${m.mid}); content share in the top / middle / bottom third: ${pc(m.bands[0])} / ${pc(m.bands[1])} / ${pc(m.bands[2])}.`;
+  : `${fmt}: the strong content (type, solid shapes) spans x ${m.sbox[0]}-${m.sbox[2]}, y ${m.sbox[1]}-${m.sbox[3]} (${m.sbox[2] - m.sbox[0]}×${m.sbox[3] - m.sbox[1]}px): ${pc(m.fillW)} of the safe width and ${pc(m.fillH)} of the safe height. Its visual weight centres ${Math.abs(Math.round(m.offset))}px ${m.offset < 0 ? 'above' : 'below'} the middle of the safe area (y=${m.mid}). Share of the visual weight in the top / middle / bottom third: ${pc(m.bands[0])} / ${pc(m.bands[1])} / ${pc(m.bands[2])}. Everything visible, faint parts included, spans y ${m.bbox[1]}-${m.bbox[3]}.`;
 
-/** What a person would call "too small", "off-centre" or "lopsided", as thresholds on the measurement (the primary 4:5 frame only). */
+/** What a person would call "too small", "off-centre" or "lopsided", as thresholds on the weighted measurement (the primary 4:5 frame only). */
 const compoIssues = (m: Compo | null, fmt: Fmt): string[] => {
   if (!m || m.blank || m.fullBleed) return [];
   const sh = SAFE[fmt].bottom - SAFE[fmt].top; const out: string[] = []; const off = Math.round(m.offset);
-  if (m.fillH < 0.42 && m.fillW < 0.7) out.push(`COMPOSITION: the content is only ${m.bbox[2] - m.bbox[0]}×${m.bbox[3] - m.bbox[1]}px, ${pc(m.fillH)} of the safe height. Scale the whole group up (cards 600px+ wide, type 100px+, icons and shapes bigger) so it fills at least 60% of the safe height, and centre it on y=${m.mid}.`);
-  if (Math.abs(off) > 0.17 * sh) out.push(`COMPOSITION: the content's centre is ${Math.abs(off)}px ${off < 0 ? 'above' : 'below'} the middle of the safe area. Move the whole group so it is centred on y=${m.mid} (TC.CC), or fill the empty ${off < 0 ? 'lower' : 'upper'} part.`);
-  else if (!out.length && Math.min(m.bands[0], m.bands[2]) < 0.04 && m.fillH < 0.75) out.push(`COMPOSITION: the ${m.bands[0] < m.bands[2] ? 'top' : 'bottom'} third of the safe area is empty (${pc(Math.min(m.bands[0], m.bands[2]))} of the content). Spread or scale the composition so it uses the whole frame.`);
+  if (m.fillH < 0.42 && m.fillW < 0.7) out.push(`COMPOSITION: the strong content is only ${m.sbox[2] - m.sbox[0]}×${m.sbox[3] - m.sbox[1]}px, ${pc(m.fillH)} of the safe height. Scale the whole group up (cards 600px+ wide, type 100px+, icons and shapes bigger) so it fills at least 60% of the safe height, and centre it on y=${m.mid}.`);
+  if (Math.abs(off) > 0.12 * sh) out.push(`COMPOSITION: the visual weight centres ${Math.abs(off)}px ${off < 0 ? 'above' : 'below'} the middle of the safe area (y=${m.mid}); the ${off < 0 ? 'lower' : 'upper'} part carries little (top / middle / bottom third: ${pc(m.bands[0])} / ${pc(m.bands[1])} / ${pc(m.bands[2])}). Move the group so it centres on TC.CC and give the ${off < 0 ? 'lower' : 'upper'} third real content (the payoff, a second element, a larger picture), not faint decoration.`);
+  else if (!out.length && Math.min(m.bands[0], m.bands[2]) < 0.07 && m.fillH < 0.8) out.push(`COMPOSITION: the ${m.bands[0] < m.bands[2] ? 'top' : 'bottom'} third of the safe area carries only ${pc(Math.min(m.bands[0], m.bands[2]))} of the visual weight. Spread or scale the composition so it uses the whole frame.`);
   return out;
 };
 
@@ -223,8 +229,27 @@ async function stillsOf(rig: Rig, p: Project, scene: Scene, html: string): Promi
   const c45 = a.held && e45.held ? await measure(rig, a.held, e45.held, '4x5').catch(failed('4x5')) : null;
   const c916 = b?.held && e916?.held ? await measure(rig, b.held, e916.held, '9x16').catch(failed('9x16')) : null;
   return { four: a.out, tall: b?.out[0] || null, errors: [...new Set(errors)].slice(0, 5), dur: a.total,
-    note: [compoNote(c45, '4x5'), compoNote(c916, '9x16')].filter(Boolean).join('\n'), issues: compoIssues(c45, '4x5') };
+    note: [compoNote(c45, '4x5'), compoNote(c916, '9x16')].filter(Boolean).join('\n'), issues: compoIssues(c45, '4x5'), compo: { '4x5': c45, '9x16': c916 } };
 }
+
+/** Stills of a scene, re-centred: the first render is measured, and if the drawing's visual weight sits off the middle of the safe area the scene is moved
+ *  by exactly that much (a model cannot place pixels from "148px above", so this is done by the player, not asked of the author) and rendered again,
+ *  so the critic and the measurement see the corrected frame. The move never takes anything visible out of the safe area (the caption zone below it). */
+async function framed(rig: Rig, p: Project, scene: Scene, html: string): Promise<Stills & { shift: Record<string, number> }> {
+  const first = await stillsOf(rig, p, scene, html);
+  const shift: Record<string, number> = {};
+  for (const fmt of ['4x5', '9x16'] as Fmt[]) {
+    const m = first.compo[fmt]; if (!m || m.blank || m.fullBleed) continue;
+    const want = -Math.round(m.offset); if (Math.abs(want) < 40) continue;
+    const lo = SAFE[fmt].top - m.bbox[1], hi = SAFE[fmt].bottom - m.bbox[3]; // everything visible stays clear of the HUD and the captions, faint parts included
+    const v = Math.max(Math.min(lo, hi), Math.min(Math.max(lo, hi), want));
+    if (Math.abs(v) >= 24) shift[fmt] = v;
+  }
+  if (!Object.keys(shift).length) return { ...first, shift };
+  const second = await stillsOf(rig, p, { ...scene, props: { ...scene.props, shift } }, html);
+  return { ...second, shift };
+}
+
 
 /** What the fact guard would say about this drawing, before a person or the critic sees it: invented ids, names and numbers cost a rewrite pass later, so they are repaired together with the design problems. */
 const guardIssues = (p: Project, scene: Scene, html: string, text: string[]): string[] => {
@@ -289,27 +314,27 @@ async function review(c: Ctx, html: string, st: Stills, repair: boolean, must: s
 
 /** Draft a scene, look at it rendered, repair it once, check the repair, keep the best. Returns null when nothing usable could be made.
  *  Cost per scene: draft, review+repair, then a score-only check of the repair (and nothing more if the draft already scores STOP). */
-async function authorScene(c: Ctx, rig: Rig, log: Log): Promise<{ html: string; text: string[]; score: number } | null> {
+async function authorScene(c: Ctx, rig: Rig, log: Log): Promise<{ html: string; text: string[]; score: number; shift: Record<string, number> } | null> {
   const t0 = Date.now();
-  type Cand = { html: string; text: string[]; score: number; clean: boolean };
+  type Cand = { html: string; text: string[]; score: number; clean: boolean; shift: Record<string, number> };
   let best: Cand | null = null;
   let cur = await timed('program', 'draft', { id: c.scene.id }, () => draft(c));
   if (!cur.html) return null;
   for (let round = 0; round < 2; round++) {
     const facts = guardIssues(c.p, c.scene, cur.html, cur.text).map((m) => `FACT GUARD: ${m}`);
-    const st = await timed('program', 'stills', { id: c.scene.id, round }, () => stillsOf(rig, c.p, c.scene, cur.html));
+    const st = await timed('program', 'stills', { id: c.scene.id, round }, () => framed(rig, c.p, c.scene, cur.html));
     const must = [...facts, ...st.issues];
     const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round === 0 || must.length > 0, must));
     // a badly composed scene counts a point less when versions are compared (a fact-guard failure still outranks everything)
-    const cand: Cand = { html: cur.html, text: cur.text, score: rv.score - (st.issues.length ? 1 : 0), clean: facts.length === 0 };
+    const cand: Cand = { html: cur.html, text: cur.text, score: rv.score - (st.issues.length ? 1 : 0), clean: facts.length === 0, shift: st.shift };
     // a version the fact guard would accept beats one it would reject, whatever the critic thinks of the pictures; then the higher score
     if (!best || (cand.clean && !best.clean) || (cand.clean === best.clean && cand.score > best.score)) best = cand;
-    slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), guard: facts.length, compo: st.issues.length, measured: st.note.split('\n')[0], scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
+    slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), guard: facts.length, compo: st.issues.length, shift: st.shift, measured: st.note.split('\n')[0], scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
     if ((rv.score >= STOP && must.length === 0) || round === 1 || !rv.html) break;
     log(`Redrawing a scene after review (${rv.score.toFixed(1)}${must.length ? ', measured' : ''}): ${[...must, ...rv.problems].slice(0, 2).join('; ')}`);
     cur = { html: rv.html, text: rv.text.length ? rv.text : cur.text };
   }
-  return best && best.score > -1 ? { html: best.html, text: best.text, score: best.score } : null;
+  return best && best.score > -1 ? { html: best.html, text: best.text, score: best.score, shift: best.shift } : null;
 }
 
 /** Give every program scene its drawing: art-direct the film once, then author the scenes (a few at a time). */
@@ -345,7 +370,7 @@ export async function authorPrograms(pid: string, log: Log, only?: string[], ins
       done++;
       await updateProject(pid, (pp) => {
         const sc = pp.scenes.find((x) => x.id === s.id); if (!sc) return;
-        if (got) { sc.props = { ...sc.props, html: got.html, text: got.text, assets: Object.fromEntries(assets.map((a) => [a.name, a.id])) }; sc.notes = `${sc.notes ? sc.notes + ' · ' : ''}critic ${got.score.toFixed(1)}/10`; } // the score is not a prop: the fact guard reads every number in props
+        if (got) { sc.props = { ...sc.props, html: got.html, text: got.text, shift: got.shift, assets: Object.fromEntries(assets.map((a) => [a.name, a.id])) }; sc.notes = `${sc.notes ? sc.notes + ' · ' : ''}critic ${got.score.toFixed(1)}/10`; } // the score is not a prop: the fact guard reads every number in props
         else if (!sc.props?.html && sc.type === 'program') { sc.type = 'headline'; sc.props = { lines: lineBreak(sc.vo?.text || '') }; } // a reveal or end card that could not be drawn keeps its template drawing
       });
     }
@@ -355,4 +380,18 @@ export async function authorPrograms(pid: string, log: Log, only?: string[], ins
 
 const lineBreak = (t: string) => { const w = t.trim().split(/\s+/).filter(Boolean); const out: string[] = []; let cur = ''; for (const x of w) { if ((cur + ' ' + x).trim().length > 20 && cur) { out.push(cur); cur = x; } else cur = (cur + ' ' + x).trim(); } if (cur) out.push(cur); return out.slice(0, 3); };
 
-export { programText, openRig, stillsOf };
+/** Re-measure the drawings already on a project and set their vertical shift (no model call): after a change to the measurement, or to re-fit a scene that was edited. */
+export async function recenterPrograms(pid: string, log: Log = () => {}) {
+  const p = await getProject(pid); const targets = p.scenes.filter((s) => s.props?.html && drawn(s));
+  if (!targets.length) return;
+  const rig = await openRig(pid);
+  try {
+    for (const s of targets) {
+      const r = await framed(rig, p, { ...s, props: { ...s.props, shift: undefined } }, String(s.props.html));
+      await updateProject(pid, (pp) => { const sc = pp.scenes.find((x) => x.id === s.id); if (sc) sc.props = { ...sc.props, shift: r.shift }; });
+      log(`Re-centred “${(s.vo?.text || '').slice(0, 40)}”: ${JSON.stringify(r.shift)}`);
+    }
+  } finally { await rig.close(); }
+}
+
+export { programText, openRig, stillsOf, framed };

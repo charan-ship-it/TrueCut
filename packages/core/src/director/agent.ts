@@ -138,7 +138,12 @@ async function turnInner(pid: string, a: Action, jobId: string) {
   // intake the rest of this flow already runs on, and kept as a source so its claims are fact-checked like any other; then everything below is unchanged.
   if (a.type === 'message' && briefCandidate(p, text, found)) {
     const b = await readBrief(pid, text).catch((e: any) => { slog('nick', 'brief.failed', { project: pid, error: e?.message || String(e) }); return null; });
-    if (b) { await post(pid, { role: 'nick', text: briefSummary(await getProject(pid)) }); return intake(pid, [...found, { kind: 'text', label: 'Your brief', ref: text }], '', jobId, true); }
+    if (b) {
+      // the project was named after the link ("aiworkforce") before the brief was read; the product the brief is about is a better name. A name the person chose is left alone.
+      const named = await getProject(pid); const host = found.filter((f) => f.kind === 'url' || f.kind === 'path').map((f) => f.label.replace(/^www\./, '').split('/')[0]);
+      if (named.intake.productName && (/^Untitled video/.test(named.name) || host.includes(named.name))) await updateProject(pid, (pp) => { pp.name = `${named.intake.productName} video`; });
+      await post(pid, { role: 'nick', text: briefSummary(await getProject(pid)) }); return intake(pid, [...found, { kind: 'text', label: 'Your brief', ref: text }], '', jobId, true);
+    }
   }
   if (found.length) return intake(pid, found, text, jobId);
   if (!p.sources.length) {

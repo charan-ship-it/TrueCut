@@ -40,6 +40,13 @@ describe('no-fake-data guard', () => {
     p.scenes = [{ id: 'a', type: 'stat', props: { value: 457 }, facts: [] }] as any;
     expect(checkScenes(p).some((i) => i.level === 'error')).toBe(true);
   });
+  it('lets a drawn scene number its steps "01"-"09" but still flags an invented figure', () => {
+    const p = base();
+    p.scenes = [{ id: 'a', type: 'program', props: { text: '01 Connect 02 Review 03 Ship', html: '<div>01</div>' }, vo: { text: 'Three steps.' }, facts: [] }] as any;
+    expect(checkScenes(p).some((i) => i.level === 'error')).toBe(false);
+    p.scenes = [{ id: 'a', type: 'program', props: { text: '01 Connect 97% faster', html: '' }, vo: { text: 'x' }, facts: [] }] as any;
+    expect(checkScenes(p).some((i) => i.level === 'error' && i.message.includes('97%'))).toBe(true);
+  });
   it('flags images that are not project visuals', () => {
     const p = base();
     p.scenes = [{ id: 'a', type: 'screen', props: { image: 'nope' }, facts: [] }] as any;

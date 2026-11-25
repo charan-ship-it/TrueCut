@@ -63,6 +63,7 @@ export function checkScenes(p: Project): Issue[] {
       const bare = n.replace(/[%kmbx]$/, '');
       if (allowed.has(n) || allowed.has(bare)) continue;
       if (/^0?\d$/.test(bare) && Number(bare) <= 12 && sc.type === 'selector') continue; // list numbering
+      if (sc.type === 'program' && /^0[1-9]$/.test(bare)) continue; // zero-padded step labels ("01"-"09") a drawn scene numbers its steps with
       bad.add(n);
     }
     if (bad.size) issues.push({ sceneId: sc.id, level: 'error', message: `Scene ${i + 1}: number(s) ${[...bad].join(', ')} not found in any approved fact. Approve a fact that contains it, or remove it.` });

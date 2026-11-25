@@ -20,6 +20,7 @@ import { launchBrowser } from '../render/browser';
 import { callTool, type Effort } from '../system/claude';
 import { slog, timed } from '../system/log';
 import { brandBlock, brandImages } from '../brand/language';
+import { briefBlock } from '../director/brief';
 import { DESIGN_CRAFT } from './craft';
 
 type Log = (msg: string, pct?: number) => void;
@@ -106,7 +107,7 @@ async function artDirect(pid: string, log: Log): Promise<MotionConcept> {
     model: config.creativeModel, maxTokens: 5000, operation: 'art_direction', what: 'Art-directing the film', effort: effortFor('direct'),
     system: `You are the art director of a motion-graphics studio. Before any scene is drawn you decide what the whole film LOOKS and FEELS like, so it is one authored piece and could belong to no other company. You look at the company's own site, logo and screenshots (below), its brand language and its story, and you find the visual idea, the world it lives in and the devices that recur. You write for a motion designer who will draw each scene as code.\n${DESIGN_CRAFT}\nBe specific and opinionated. Reject the defaults: dark grid + orange accent, generic dashboards, boxes and arrows, stock gradients. Use the brand language below as the ground truth for palette, type, shapes and mood.${brandBlock(p)}`,
     tool: CONCEPT_TOOL,
-    content: [...(await brandImages(p, 4)), { type: 'text', text: `Company: ${p.intake.brandName || p.name} — ${p.intake.productName} — ${p.intake.oneLiner}\nAudience: ${p.intake.audience}\nTone: ${p.intake.tone}\nTarget length: ${p.intake.length}s\n\nSTORYBOARD (scenes marked PROGRAM are the ones you will direct)\n${lines}\n\nAPPROVED FACTS\n${facts}\n\nVISUALS (ids you may assign to a scene)\n${vis || '—'}\n\nWrite the motion concept now. Include an entry in "scenes" for each of these scene ids: ${scenes.map((s) => s.id).join(', ')}.` }],
+    content: [...(await brandImages(p, 4)), { type: 'text', text: `${briefBlock(p).trim() ? briefBlock(p).trim() + '\n\n' : ''}Company: ${p.intake.brandName || p.name} — ${p.intake.productName} — ${p.intake.oneLiner}\nAudience: ${p.intake.audience}\nTone: ${p.intake.tone}\nTarget length: ${p.intake.length}s\n\nSTORYBOARD (scenes marked PROGRAM are the ones you will direct)\n${lines}\n\nAPPROVED FACTS\n${facts}\n\nVISUALS (ids you may assign to a scene)\n${vis || '—'}\n\nWrite the motion concept now. Include an entry in "scenes" for each of these scene ids: ${scenes.map((s) => s.id).join(', ')}.` }],
   }));
   const concept: MotionConcept = { ...out, motifs: out.motifs || [], avoid: out.avoid || [], scenes: out.scenes || [] };
   await updateProject(pid, (pp) => { (pp as any).motionConcept = concept; });

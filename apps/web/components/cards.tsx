@@ -138,7 +138,7 @@ function Questions({ ctx, send, busy, chat, msgId }: P) {
   const set = (k: string, v: string) => setA((x) => ({ ...x, [k]: v }));
   return (
     <div className="ccard">
-      <div className="hd"><span className="mono">Brief</span><span className="grow" /><span className="xs dim">Pre-filled from your sources</span></div>
+      <div className="hd"><span className="mono">Brief</span><span className="grow" /><span className="xs dim">{p.intake.request ? 'Pre-filled from your brief' : 'Pre-filled from your sources'}</span></div>
       <div className="bd col" style={{ gap: 0 }}>
         <div className="grid2" style={{ paddingBottom: 12 }}>
           <label className="f">Product name<input value={a['intake.productName'] || ''} onChange={(e) => set('intake.productName', e.target.value)} /></label>

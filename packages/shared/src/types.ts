@@ -68,6 +68,9 @@ export const Intake = z.object({
   mustSay: z.string().default(''),
   mustAvoid: z.string().default(''),
   dataLabel: z.string().default(''),     // e.g. "Live data · Sep 2026"
+  request: z.string().default(''),       // the customer's opening brief, in their own words (director/brief.ts)
+  voiceNote: z.string().default(''),     // the voice they asked for, e.g. "warm female"
+  lookNote: z.string().default(''),      // the look they asked for, e.g. "calm, premium, warm"
 });
 export type Intake = z.infer<typeof Intake>;
 

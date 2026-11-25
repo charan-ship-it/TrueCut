@@ -29,6 +29,7 @@ import { useBuiltins, chooseSkills, skillBlock, projectSkills, toggleSkill } fro
 import type { Angle, ChatMsg, FormatId, Project } from '@truecut/shared/types';
 
 import { slog } from '../system/log';
+import { briefCandidate, readBrief, briefSummary, briefBlock } from './brief';
 import { normalizeForm, FORM_SPEC, ASK_GUIDE } from './form';
 import { detectSources, type Attachment } from '@truecut/shared/detect';
 export { detectSources, type Attachment };
@@ -133,6 +134,12 @@ async function turnInner(pid: string, a: Action, jobId: string) {
   const atts = a.type === 'message' ? a.attachments || [] : [];
   const found = dedupeSources([...atts, ...detectSources(text)]);
   const p = await getProject(pid);
+  // The first message may be a plain-language brief ("a 30-second vertical video announcing X… end on 'Try X'. Warm female voice"). It is read ONCE into the
+  // intake the rest of this flow already runs on, and kept as a source so its claims are fact-checked like any other; then everything below is unchanged.
+  if (a.type === 'message' && briefCandidate(p, text, found)) {
+    const b = await readBrief(pid, text).catch((e: any) => { slog('nick', 'brief.failed', { project: pid, error: e?.message || String(e) }); return null; });
+    if (b) { await post(pid, { role: 'nick', text: briefSummary(await getProject(pid)) }); return intake(pid, [...found, { kind: 'text', label: 'Your brief', ref: text }], '', jobId, true); }
+  }
   if (found.length) return intake(pid, found, text, jobId);
   if (!p.sources.length) {
     // just notes, no links: treat substantial text as a source
@@ -153,8 +160,8 @@ export function dedupeSources(items: Attachment[]) {
 }
 
 // ───────────── 1. intake → analyse → questions ─────────────
-async function intake(pid: string, items: Attachment[], text: string, jobId: string) {
-  const pr = await progress(pid, jobId, 'Reading your sources');
+async function intake(pid: string, items: Attachment[], text: string, jobId: string, fromBrief = false) {
+  const pr = await progress(pid, jobId, fromBrief ? 'Reading your brief and sources' : 'Reading your sources');
   const before = await getProject(pid);
   for (const it of items) {
     if (it.kind === 'upload') { // stored by the uploads route; read it here, in the job
@@ -218,8 +225,10 @@ async function intake(pid: string, items: Attachment[], text: string, jobId: str
     const more = await suggestForProject(pid, ws).catch(() => []);
     if (more.length) await post(pid, { role: 'nick', text: `The team Library also has **${more.length}** screenshot${more.length > 1 ? 's' : ''} of ${q.intake.productName}. Want me to use them? Their on-screen numbers count as sourced facts.`, cards: [{ kind: 'library', ids: more.slice(0, 12).map((m) => m.id) }], replies: ['Use the Library shots'] });
   }
+  // from a brief, the questions are only the gaps: with none, there is nothing to ask and the story starts (the brief was the answer)
+  if (fromBrief && !(await getProject(pid)).questions.length) return afterAnswers(pid, {}, jobId);
   await updateProject(pid, (pp) => { pp.stage = 'questions'; });
-  await post(pid, { role: 'nick', text: "A few things only you know. I've pre-filled my best guesses, so change what's wrong and send.", cards: [{ kind: 'questions' }] });
+  await post(pid, { role: 'nick', text: fromBrief ? "Your brief covers most of it. These are the things it didn't say: I've pre-filled my best guesses, so change what's wrong and send." : "A few things only you know. I've pre-filled my best guesses, so change what's wrong and send.", cards: [{ kind: 'questions' }] });
 }
 
 function summaryLine(p: Project, verified: number, shots: number) {
@@ -317,7 +326,7 @@ async function proposeAngles(pid: string): Promise<Angle[]> {
         model: config.creativeModel, maxTokens: 3000,
         system: `You are a creative director. Propose three angles for a ${p.intake.length}s motion-graphics ad that are GENUINELY different from each other — different emotional route, different structure, different look. Hooks must be built only from the facts listed (no invented numbers). Directions available:\n${Object.entries(DIRECTIONS).map(([k, d]: any) => `- ${k}: ${d.vibe}`).join('\n')}\nPick a different direction for each angle.${skills}`,
         tool: ANGLE_TOOL,
-        content: [{ type: 'text', text: `Product: ${p.intake.productName} — ${p.intake.oneLiner}\nAudience: ${p.intake.audience}\nGoal/CTA: ${p.intake.goal} / ${p.intake.cta}\nTone: ${p.intake.tone}\n\n${qa}\n\nFACTS\n${facts}` }],
+        content: [{ type: 'text', text: `${briefBlock(p).trim() ? briefBlock(p).trim() + '\n\n' : ''}Product: ${p.intake.productName} — ${p.intake.oneLiner}\nAudience: ${p.intake.audience}\nGoal/CTA: ${p.intake.goal} / ${p.intake.cta}\nTone: ${p.intake.tone}\n\n${qa}\n\nFACTS\n${facts}` }],
       });
       return (out.angles || []).slice(0, 3).map((a: any) => ({ id: 'a' + newId().slice(0, 5), title: a.title, hook: a.hook, why: a.why || '', preset: DIRECTIONS[a.preset] ? a.preset : 'signal', structure: a.structure || '' }));
     } catch (e) { console.error('angles', e); }
@@ -362,9 +371,11 @@ export async function defaultBrandLook(pid: string, pr: { step: (s: string) => a
   try {
     const p = await getProject(pid);
     if (p.style?.brandLook || !config.anthropicKey) return;
+    const note = (p.intake.lookNote || '').trim(); // a look the customer asked for in words: that, not a saved kit (and it works with no site at all)
     const hasEvidence = p.sources.some((s: any) => s.meta?.look) || p.visuals.some((v: any) => /logo/i.test(v.kind || ''));
-    if (!hasEvidence && !(await savedBrand(pid))) return;
-    await pr.step('Reading the brand’s own look');
+    if (!note && !hasEvidence && !(await savedBrand(pid))) return;
+    await pr.step(note ? 'Finding the look you asked for' : 'Reading the brand’s own look');
+    if (note) { await deriveBrandLanguage(pid, note); return; }
     const saved = await useSavedBrand(pid).catch(() => null);
     if (!saved) await deriveBrandLanguage(pid, '');
   } catch (e: any) { slog('nick', 'brand.default.failed', { project: pid, error: e?.message || String(e) }); }
@@ -423,7 +434,7 @@ async function writeStory(pid: string, jobId: string) {
   await pr.step('Writing scenes from your verified facts');
   await storyboard(pid, sublog(pr));
   await pr.step('Running the fact guard');
-  if (config.elevenKey) { await pr.step('Casting the voice and choosing the score'); try { await castVoices(pid, sublog(pr)); } catch (e: any) { await pr.fail(e.message); } }
+  if (config.elevenKey) { await pr.step('Casting the voice and choosing the score'); try { const vn = (await getProject(pid)).intake.voiceNote; await castVoices(pid, sublog(pr), vn ? `THE CUSTOMER ASKED FOR THIS VOICE: ${vn}. Cast the closest match from the library.` : ''); } catch (e: any) { await pr.fail(e.message); } }
   await pr.finish('Storyboard ready');
   const p = await getProject(pid);
   const errs = checkScenes(p).filter((i) => i.level === 'error');

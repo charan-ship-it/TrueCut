@@ -55,8 +55,8 @@ function App({ children }: { children: React.ReactNode }) {
         <aside className="side">
           <div className="row between" style={{ paddingRight: 2 }}>
             <Link href="/" className="brand" aria-label="TrueCut by AIX">
-              {/* the brand kit's lockup (it carries "by AIX"), one per theme; the icon-only sidebar shows the app icon */}
-              <span className="hide-c brand-lockup"><img className="lk-on-dark" src="/brand/truecut-lockup-on-dark.svg" alt="TrueCut by AIX" /><img className="lk-on-light" src="/brand/truecut-lockup-on-light.svg" alt="" /></span>
+              {/* the logo is one mark, the app icon, so it is identical in light and dark and identical to the collapsed sidebar, the chat avatar and the tab icon; only the wordmark follows the theme */}
+              <span className="hide-c brand-lockup"><img className="lk-on-dark" src="/brand/truecut-lockup-tile-on-dark.svg" alt="TrueCut by AIX" /><img className="lk-on-light" src="/brand/truecut-lockup-tile-on-light.svg" alt="" /></span>
               <span className="show-c"><TrueCutMark /></span>
             </Link>
             <button className="btn ghost icon sm hide-c" title="Collapse sidebar (⌘\)" onClick={toggle}><I.side /></button>

@@ -20,6 +20,19 @@ describe('TrueCut logo kit', () => {
       expect(s, f).not.toMatch(/<script|<foreignObject|<image|<iframe|<use\b|\son[a-z]+\s*=|javascript:|@import|(?:href|src)\s*=\s*["'](?!#)|url\(\s*["']?(?!#)/i);
     }
   });
+  it('shows ONE mark everywhere: the app icon, identical in light and dark (the bare mark flips its right half with the theme)', () => {
+    const tile = (th: string) => fs.readFileSync(path.join(brand, `truecut-lockup-tile-on-${th}.svg`), 'utf8');
+    for (const th of ['dark', 'light']) {
+      expect(tile(th), th).toContain('rx="230"');                 // the rounded square
+      expect(tile(th), th).not.toContain('viewBox="11.5 8 47 50"');                       // not the kit's bare mark
+    }
+    const markOf = (s: string) => s.match(/<svg x="0" y="0" width="50"[\s\S]*?<\/svg><\/svg>/)![0];
+    expect(markOf(tile('dark'))).toBe(markOf(tile('light')));                               // the same mark in both themes
+    const shell = fs.readFileSync(path.join(ROOT, 'apps/web/components/Shell.tsx'), 'utf8');
+    expect(shell).toContain('truecut-lockup-tile-on-dark.svg');
+    expect(shell).toContain('truecut-lockup-tile-on-light.svg');
+    expect(shell).not.toMatch(/truecut-lockup-on-(dark|light)\.svg/);                     // never the bare-mark lockup in the app
+  });
   it('uses the kit app icon as the favicon', () => {
     expect(fs.readFileSync(path.join(ROOT, 'apps/web/app/icon.svg'), 'utf8')).toBe(fs.readFileSync(path.join(brand, 'truecut-app-icon-rounded.svg'), 'utf8'));
   });

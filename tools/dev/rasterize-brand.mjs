@@ -3,7 +3,7 @@
 //   apple-icon.png (180)            ← truecut-app-icon.svg (full-bleed square; iOS rounds it)
 //   brand/truecut-mark-512|1024.png ← truecut-app-icon-rounded.svg
 //   extension/icons/icon-16|32|48|128.png ← truecut-app-icon-rounded.svg
-//   brand/truecut-social.png (1200×630): the link-preview card, the kit's dark lockup with the headline and tagline.
+//   brand/truecut-social.png (1200×630): the link-preview card, the tile lockup (run build-lockups.mjs first) with the headline and tagline.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +33,6 @@ html,body{margin:0;width:1200px;height:630px;background:#0b0b0b;overflow:hidden}
 h1{position:absolute;left:92px;top:243px;margin:0;font:400 104px/0.96 IS,serif;letter-spacing:-.02em;color:#f1ede4}
 h1 i{color:#f47920}
 p{position:absolute;left:92px;top:474px;margin:0;font:500 25px DM,sans-serif;color:#a39e95}
-</style><div class="glow"></div><img class="logo" src="${dataUrl(svg('truecut-lockup-on-dark.svg'))}"><h1>Drop a link.<br><i>Get a film.</i></h1><p>Fact-checked motion videos, directed in a conversation.</p>`, false);
+</style><div class="glow"></div><img class="logo" src="${dataUrl(svg('truecut-lockup-tile-on-dark.svg'))}"><h1>Drop a link.<br><i>Get a film.</i></h1><p>Fact-checked motion videos, directed in a conversation.</p>`, false);
 await b.close();
 console.log('rebuilt: apple-icon, mark-512/1024, extension icons 16/32/48/128, social card');

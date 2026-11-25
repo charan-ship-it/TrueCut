@@ -81,7 +81,7 @@ export const VO = z.object({
 
 export const Scene = z.object({
   id: z.string(),
-  type: z.enum(['stat', 'headline', 'bars', 'reveal', 'card', 'wall', 'selector', 'document', 'action', 'quote', 'screen', 'kinetic', 'split', 'list', 'compare', 'custom', 'end']),
+  type: z.enum(['stat', 'headline', 'bars', 'reveal', 'card', 'wall', 'selector', 'document', 'action', 'quote', 'screen', 'kinetic', 'split', 'list', 'compare', 'custom', 'program', 'end']),
   vo: VO.optional(),
   caption: z.string().optional(),
   status: z.string().optional(),
@@ -185,6 +185,7 @@ export const Project = z.object({
   cast: Cast.default({}),
   chat: z.array(ChatMsg).default([]),
   skills: z.object({ ids: z.array(z.string()).default([]), decided: z.boolean().default(false), why: z.string().default('') }).default({}),   // team skills this project uses
+  motionConcept: z.any().optional(),   // the one visual idea for the whole film, written before any scene is drawn (design/program.ts)
   brandLanguage: z.any().optional(),   // the company's visual language, learned from its own material (brand/language.ts)
   kind: z.string().default('ad'),                  // ad | explainer | launch | social
   favorite: z.boolean().default(false),

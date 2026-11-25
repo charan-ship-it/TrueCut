@@ -1,0 +1,49 @@
+<canvas id="c" width="1080" height="1350" style="position:absolute;left:0;top:0;width:1080px;height:1350px"></canvas>
+<div id="t" style="position:absolute;left:0;right:0;text-align:center;font-family:var(--fd);color:var(--cr);font-size:118px;line-height:1.02;letter-spacing:-.02em;font-weight:900"></div>
+<div id="k" style="position:absolute;left:0;right:0;text-align:center;font-family:var(--fb);color:var(--a);font-size:30px;letter-spacing:.28em;font-weight:700;text-transform:uppercase"></div>
+<script>
+var cv=document.getElementById('c'), g=cv.getContext('2d'), T=document.getElementById('t'), K=document.getElementById('k');
+var W=TC.W,H=TC.H,E=TC.ease,cx=W/2, baseY=TC.safe.bottom-60;
+function lerp(a,b,x){return a+(b-a)*x}
+// the vase profile: radius at height u (0 base .. 1 lip). The clay starts as a lump, is pulled up and shaped.
+function radius(u,m){ // m 0..1 how far the wall has been pulled and shaped
+  var lump=210*(1-Math.pow(2*u-1,2)*0.55);
+  var vase=150+120*Math.sin(Math.PI*Math.pow(u,0.8))*(1-u*0.55)+ (u>0.86? (u-0.86)*420:0) - u*40;
+  return lerp(lump,vase,m);
+}
+function seek(t){
+  g.clearRect(0,0,W,H);
+  var pull=E.inOut(TC.mix(t,0.35,2.2));              // the wall rises
+  var h=lerp(260,640,pull), m=E.out(TC.mix(t,0.5,2.4));
+  var spin=t*5.2;                                    // wheel
+  // wheel
+  g.fillStyle='rgba(43,29,20,.9)'; g.beginPath(); g.ellipse(cx,baseY+22,330,46,0,0,7); g.fill();
+  g.fillStyle='#4a3626'; g.beginPath(); g.ellipse(cx,baseY+8,330,46,0,0,7); g.fill();
+  // clay body as stacked rings so the wheel spin can scroll a texture
+  var N=120;
+  for(var i=0;i<N;i++){
+    var u=i/(N-1), y=baseY-u*h, r=radius(u,m);
+    var shade=0.55+0.45*Math.cos((u*9)-spin*0.2)*0.35+0.0;
+    g.beginPath(); g.ellipse(cx,y,r,r*0.17,0,0,7);
+    var l=Math.round(lerp(104,150,0.5+0.5*Math.sin(u*14-spin)));
+    g.fillStyle='hsl(18,'+(lerp(38,52,u)|0)+'%,'+(lerp(34,58,E.out(u))*shade*1.18)+'%)'; g.fill();
+  }
+  // lip highlight and a glaze band that sweeps in on the word "glaze"/after
+  var gl=E.expo(TC.mix(t,2.7,3.5)), ytop=baseY-h, rt=radius(1,m);
+  g.strokeStyle='rgba(255,236,210,.85)'; g.lineWidth=5; g.beginPath(); g.ellipse(cx,ytop,rt,rt*0.17,0,0,7); g.stroke();
+  if(gl>0){ var cut=baseY-h*0.66; g.save(); g.beginPath(); g.rect(0,cut-h*0.16*gl*3.4,W,h*0.16*3.4*gl); g.clip();
+    for(var j=0;j<N;j++){ var u2=j/(N-1), yy=baseY-u2*h; g.beginPath(); g.ellipse(cx,yy,radius(u2,m)+1,radius(u2,m)*0.17,0,0,7); g.fillStyle='rgba(180,83,42,.9)'; g.fill(); }
+    g.restore(); }
+  // spinning slip ring lines
+  g.globalAlpha=0.35*pull; g.strokeStyle='#2B1D14'; g.lineWidth=2;
+  for(var k=0;k<7;k++){ var uu=(k+((spin*0.08)%1))/7; var yy2=baseY-uu*h, rr=radius(uu,m); g.beginPath(); g.ellipse(cx,yy2,rr,rr*0.17,0,0,Math.PI); g.stroke(); }
+  g.globalAlpha=1;
+  // text timed to the voice: the title lands on the word "clay"
+  var tl=TC.at('clay'); tl = tl==null?1.4:tl;
+  var a=E.out(TC.mix(t,tl-0.15,tl+0.45));
+  K.textContent='Kiln & Co. · hand-thrown'; K.style.top=(TC.safe.top+0)+'px'; K.style.opacity=E.out(TC.mix(t,0.2,0.8));
+  T.innerHTML='Every cup starts<br>with a lump of <span style="color:var(--a);font-style:italic">clay.</span>';
+  T.style.top=(TC.safe.top+54)+'px'; T.style.opacity=a; T.style.transform='translateY('+(1-a)*28+'px)';
+}
+window.seek=seek;
+</script>

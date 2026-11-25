@@ -215,7 +215,7 @@ export function StoryboardPanel(c: Ctx) {
           </div>);
       })}
     </div>
-    <div className="row"><select value={addType} onChange={(e) => setAddType(e.target.value)} style={{ width: 220 }}>{Object.entries(SCENE_TYPES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+    <div className="row"><select value={addType} onChange={(e) => setAddType(e.target.value)} style={{ width: 220 }}>{Object.entries(SCENE_TYPES).filter(([k]) => k !== 'program').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
       <button className="btn" onClick={() => { const ns: Scene = { id: uid('sc'), type: addType as any, vo: { text: '' }, props: {}, facts: [] }; const s = [...p.scenes]; const endIdx = s.findIndex((x) => x.type === 'end'); s.splice(endIdx >= 0 ? endIdx : s.length, 0, ns); setScenes(s); setSel(ns.id); }}>Add scene</button>
       <span className="grow" /><button className="btn primary" onClick={() => c.go('voice')}>Next: voice &amp; music →</button></div>
   </>);

@@ -22,7 +22,7 @@ import { ffmpeg } from '../render/media';
 import { checkScenes } from '@truecut/shared/facts';
 import { defineHandler, enqueue, isBusy, type Log } from '@truecut/queue';
 import { DIRECTIONS, CAPTIONS, CAPTION_STYLES } from '@truecut/engine/styles.js';
-import { deriveBrandLanguage, dropBrandLook, applyBrandLanguage, useSavedBrand } from '../brand/language';
+import { deriveBrandLanguage, dropBrandLook, applyBrandLanguage, useSavedBrand, savedBrand } from '../brand/language';
 import { UserFacingError } from '../system/errors';
 import { runAgent, sdkEnabled, z, type AgentTool } from '../agent/sdk';
 import { useBuiltins, chooseSkills, skillBlock, projectSkills, toggleSkill } from '../skills/skills';
@@ -286,6 +286,7 @@ async function afterAnswers(pid: string, answers: Record<string, string>, jobId:
     p.stage = 'storyboard';
   });
   const pr = await progress(pid, jobId, 'Finding the story');
+  await defaultBrandLook(pid, pr);
   await pr.step('Looking for the sharpest angles in your facts');
   const angles = await proposeAngles(pid);
   await updateProject(pid, (p) => { p.angles = angles; });
@@ -335,7 +336,8 @@ async function proposeAngles(pid: string): Promise<Angle[]> {
 async function pickAngle(pid: string, angleId: string, jobId: string) {
   const ang = (await getProject(pid)).angles.find((a) => a.id === angleId);
   if (!ang) throw new Error('That angle is no longer available.');
-  await updateProject(pid, (p) => { p.angleId = angleId; p.style = { preset: ang.preset, why: ang.why }; });
+  // the brand's own look (read before the angles) stays; an angle's preset only sets the look when there is no brand look to keep
+  await updateProject(pid, (p) => { p.angleId = angleId; p.style = p.style?.brandLook ? { ...p.style, why: ang.why } : { preset: ang.preset, why: ang.why }; });
   await writeStory(pid, jobId);
 }
 
@@ -351,6 +353,21 @@ async function matchBrand(pid: string, instruction: string, jobId: string) {
   const l = await deriveBrandLanguage(pid, instruction);
   await pr.finish('Brand language ready');
   await post(pid, { role: 'nick', text: `I read the brand and I'm drawing in its own language now: **${l.mood}** ${l.shapes} Fonts: ${l.fonts.display} / ${l.fonts.body}. ${l.why} The preview has updated. Tell me what to change (“warmer”, “rounder”, “more playful”) and I'll adjust it.`, replies: ['Render it', 'Make it warmer', 'Use a preset look instead'] });
+}
+
+/** The company's own look is the default, not an extra: reuse the saved brand kit, or read the brand from its site, logo and
+ *  screenshots, before any angle is proposed. Never blocks the story: with no key, no brand evidence, or an error, the project
+ *  simply keeps the direction it would have had. A brand look already on the project is kept. */
+export async function defaultBrandLook(pid: string, pr: { step: (s: string) => any }) {
+  try {
+    const p = await getProject(pid);
+    if (p.style?.brandLook || !config.anthropicKey) return;
+    const hasEvidence = p.sources.some((s: any) => s.meta?.look) || p.visuals.some((v: any) => /logo/i.test(v.kind || ''));
+    if (!hasEvidence && !(await savedBrand(pid))) return;
+    await pr.step('Reading the brand’s own look');
+    const saved = await useSavedBrand(pid).catch(() => null);
+    if (!saved) await deriveBrandLanguage(pid, '');
+  } catch (e: any) { slog('nick', 'brand.default.failed', { project: pid, error: e?.message || String(e) }); }
 }
 
 async function setDirection(pid: string, preset: string, jobId: string, announce: boolean) {

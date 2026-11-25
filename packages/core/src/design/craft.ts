@@ -139,7 +139,7 @@ const RUBRIC = ['focus', 'legibility', 'motion', 'story', 'brand'] as const;
 const JUDGE_TOOL = {
   name: 'record_review', description: 'Score the drawing on the rubric from the stills, list concrete problems, and (when asked) give the repaired drawing.',
   input_schema: { type: 'object', required: ['scores', 'problems'], properties: {
-    scores: { type: 'object', required: [...RUBRIC], description: 'integers 1-10. focus = one clear focal point and hierarchy; legibility = type size, contrast, nothing clipped or overlapping; motion = builds in the order spoken, lands, then holds; story = the final frame shows the idea of the line; brand = uses theme colours and one consistent shape language, not generic', properties: Object.fromEntries(RUBRIC.map((k) => [k, { type: 'integer' }])) },
+    scores: { type: 'object', required: [...RUBRIC], description: 'integers 1-10. focus = one clear focal point and hierarchy; legibility = type size, contrast, nothing clipped or overlapping; motion = builds in the order spoken, lands, then holds; story = the final frame shows the idea of the line; brand = draws in THIS company’s own visual language (its mood, shape vocabulary and motifs from the BRAND LANGUAGE block when there is one), uses theme colours, and could not be mistaken for a generic grey-box wireframe or a stock template; 6 or less if it would look the same for any other company', properties: Object.fromEntries(RUBRIC.map((k) => [k, { type: 'integer' }])) },
     problems: { type: 'array', items: { type: 'string' }, description: 'concrete problems seen in the stills (overlap, clipped or tiny text, weak focal point, empty or crowded areas, end state not showing the idea, off-brand colours)' },
     html: { type: 'string', description: 'only when asked to repair: the full repaired SVG/HTML under the same rules' },
   } },
@@ -162,7 +162,7 @@ async function judge(sess: Session, style: any, accent: string | undefined, bran
   return { score: total(out?.scores), problems: (out?.problems || []) as string[], html: typeof out?.html === 'string' ? sanitizeMarkup(out.html) : undefined };
 }
 
-const REPAIR_BELOW = 6; // a drawing at or above this is left alone even if it is short of SHIP: one repair round is only worth it for clear misses
+const REPAIR_BELOW = 7; // a drawing at or above this is left alone; the critic's own bar to ship is 8, but a repair is only accepted if it scores strictly higher, so 7 keeps cost bounded while no longer waving through 6s
 const PARALLEL = 4;
 
 /** Render each drawing at three moments and score it on the rubric. Drawings are scored together (one shared browser, up to PARALLEL at a time); only those that score below REPAIR_BELOW get a repair, and a repair is accepted only if its own render scores strictly higher (ReLook-style). A repair may not add words, so the fact guard sees the same labels. Never throws: a failed review keeps the original. */

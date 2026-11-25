@@ -29,6 +29,7 @@ export const SCENE_TYPES = {
   list:     { min: 3.0, max: 5.0, label: 'List', desc: 'A title and 3-5 items that land one by one with numbers, checks or dots. Steps, features, reasons.' },
   compare:  { min: 3.5, max: 5.0, label: 'Before / after', desc: 'Two columns: the old way (struck through, fading) vs the new way (lit up with checks). Up to 4 items each.' },
   custom:   { min: 3.0, max: 6.0, label: 'Freehand drawing', desc: 'Nick draws this scene himself (SVG/HTML with CSS keyframes) in the brand\'s own visual language, for an idea no other scene type fits: a diagram, a metaphor, a map of how things connect.' },
+  program:  { min: 3.0, max: 7.0, label: 'Scene program', desc: 'Nick writes this whole scene as a small web program (HTML, CSS, SVG, canvas, JavaScript) in a sandbox, driven frame-exactly by the player. The most open scene: any layout, any motion, the project\'s own assets, timed to the spoken words.' },
   end:      { min: 3.0, max: 4.0, label: 'End card', desc: 'Image, wordmark, tagline and call-to-action button. Always last.' },
 };
 
@@ -144,6 +145,7 @@ function buildCues(scenes, revealIndex) {
       case 'compare':
         cues.push({ kind: 'sweep', t: at(s, 1.0) }, { kind: 'success', t: at(s, 1.7) });
         break;
+      case 'program':
       case 'custom':
         cues.push({ kind: 'whoosh', t: at(s, 0.05), d: 0.5 }, { kind: 'blip', t: at(s, 0.9), f: 784, g: 0.14, d: 0.15 });
         break;

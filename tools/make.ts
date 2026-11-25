@@ -8,6 +8,7 @@ import { createProject, getProject, updateProject, closeDb } from '@truecut/db';
 import { projectPath, ensureProjectDirs } from '@truecut/storage';
 import { addSource, ingestUrl, ingestPath, ingestText } from '@truecut/core/sources/ingest';
 import { analyze, storyboard } from '@truecut/core/ads/ai';
+import { defaultBrandLook } from '@truecut/core/director/agent';
 import { voiceAll } from '@truecut/core/audio/voice';
 import { renderProject } from '@truecut/core/render/render';
 import { checkScenes } from '@truecut/shared/facts';
@@ -51,7 +52,7 @@ const questions: typeof p.questions = [];
 for (const q of p.questions) questions.push({ ...q, answer: await ask(q.question, q.suggested) });
 await updateProject(id, (pp) => { pp.intake = intake; pp.questions = questions; });
 
-if (!resume || !(await getProject(id)).scenes.length || has('--restory')) await storyboard(id, log);
+if (!resume || !(await getProject(id)).scenes.length || has('--restory')) { await defaultBrandLook(id, { step: (m: string) => log(m) }); await storyboard(id, log); }
 p = await getProject(id);
 console.log(`\nStoryboard — ${p.brief?.title || ''}\n${p.scenes.map((s, i) => `  ${String(i + 1).padStart(2)}. [${s.type}] ${s.vo?.text || ''}`).join('\n')}`);
 const issues = checkScenes(p);

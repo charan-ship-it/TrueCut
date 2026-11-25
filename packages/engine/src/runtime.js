@@ -4,6 +4,7 @@
 import { layout, FORMATS, localOffset, SCENE_TYPES } from './timeline.js';
 import { resolveStyle, fontFaceCss, rgb } from './styles.js';
 import { sanitizeMarkup } from './talk.js';
+import { programDoc, programFonts, programText } from './program.js';
 
 const cl = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const pr = (t, a, b) => cl((t - a) / (b - a));
@@ -183,17 +184,20 @@ export function mount(root, comp, opts = {}) {
 
   // ── scenes ──
   const shared = { markers: [] };
-  const ctx = { W, H: SH, CC, ST, TALL, SQUARE, S, brand, assetUrl, shared, cam, F, seed, hudPos: () => ({ x: 64 + 26, y: topSafe - 26 + 26 }) };
+  const waits = []; // things a scene needs before its first frame (a program's fonts and assets, its sandbox loading)
+  const ctx = { W, H: SH, CC, ST, TALL, SQUARE, S, brand, assetUrl, shared, cam, F, seed, fontBase: opts.fontBase || './fonts/', wait: (pr) => { waits.push(pr); return pr; }, hudPos: () => ({ x: 64 + 26, y: topSafe - 26 + 26 }) };
   const built = L.scenes.map((s, i) => {
     const e = mk(cam, 'div', 'sc');
     const fn = SCENES[s.type] || SCENES.headline;
-    const info = { prev: L.scenes[i - 1], next: L.scenes[i + 1], index: i, scene: s, flyToHud: s.type === 'reveal' && hudImg && hudMode !== 'none' && s.props?.image === brand.hudImage };
+    const info = { prev: L.scenes[i - 1], next: L.scenes[i + 1], index: i, scene: s, off: localOffset(s, REV), flyToHud: s.type === 'reveal' && hudImg && hudMode !== 'none' && s.props?.image === brand.hudImage };
     let r;
     try { r = fn(e, s.props || {}, ctx, info); } catch (err) { e.innerHTML = `<div class="ab lbl" style="left:60px;top:${CC}px;color:#f66">Scene ${i + 1} (${esc(s.type)}) failed: ${esc(err.message)}</div>`; r = () => {}; }
     return { s, e, r, off: localOffset(s, REV) };
   });
 
+  /** Draws time t. Returns a promise only when a scene on screen is a sandboxed program that has to answer first (the renderer awaits it; the live preview ignores it). */
   function render(t) {
+    const pending = [];
     const P = post(t);
     const beat = P && REV >= 0 ? Math.exp(-(((t - L.revealAt) % L.beat) + L.beat) % L.beat * 7) : 0;
     bgr(t, P, beat);
@@ -204,7 +208,7 @@ export function mount(root, comp, opts = {}) {
       const last = i === built.length - 1;
       const vis = t >= b.s.start && (t < b.s.end || (last && t <= b.s.end + 1));
       b.e.style.display = vis ? 'block' : 'none';
-      if (vis) { cur = i; b.e.style.clipPath = 'none'; b.e.style.transform = ''; b.e.style.filter = ''; b.r(t - b.s.start + b.off, b.s.dur + b.off); if (i > 0) T.enter(b.e, t - b.s.start, R); }
+      if (vis) { cur = i; b.e.style.clipPath = 'none'; b.e.style.transform = ''; b.e.style.filter = ''; const pend = b.r(t - b.s.start + b.off, b.s.dur + b.off); if (pend && pend.then) pending.push(pend); if (i > 0) T.enter(b.e, t - b.s.start, R); }
     });
     const gl = T.overlay(t, built.map((b) => b.s.start).slice(1), R);
     // Native: the whole frame sways a little, like a phone held in the hand
@@ -247,10 +251,11 @@ export function mount(root, comp, opts = {}) {
       });
     });
     if (grains.length) gx.putImageData(grains[Math.floor(t * 24) % 6], 0, 0);
+    return pending.length ? Promise.all(pending).then(() => {}) : undefined;
   }
 
   const imgs = [...root.querySelectorAll('img')];
-  const ready = Promise.all([document.fonts.ready, ...imgs.map((i) => (i.decode ? i.decode().catch(() => {}) : null))]);
+  const ready = Promise.all([document.fonts.ready, ...imgs.map((i) => (i.decode ? i.decode().catch(() => {}) : null)), ...waits]);
   render(0);
   return { render, duration: L.duration, layout: L, ready, width: W, height: H, style: S };
 }
@@ -821,6 +826,52 @@ export const SCENES = {
       anims.forEach((a) => { try { a.currentTime = lt * 1000; } catch {} });
       const ex = eio(pr(lt, d - 0.27, d));
       tf(box, { o: eo(pr(lt, 0, 0.2)) * (1 - ex), y: -ex * 30 });
+    };
+  },
+
+  // Program: Nick writes the whole scene as a small web program (see program.js). It runs in a sandboxed iframe with no
+  // network and no timers; this player is its only clock. Each frame the player posts the time and the program answers
+  // when it has drawn it, so a render can wait for it and stay frame-exact.
+  program(e, p, c, info) {
+    const { W, H, S, CC, TALL, ST, assetUrl, fontBase, seed } = c;
+    const box = mk(e, 'div', 'ab', { left: 0, top: 0, width: W + 'px', height: H + 'px', overflow: 'hidden' });
+    const fr = document.createElement('iframe');
+    fr.setAttribute('sandbox', 'allow-scripts'); fr.setAttribute('scrolling', 'no'); fr.setAttribute('title', 'scene');
+    Object.assign(fr.style, { position: 'absolute', left: 0, top: 0, width: W + 'px', height: H + 'px', border: '0', background: 'transparent', colorScheme: 'normal' });
+    box.appendChild(fr);
+    const waitFor = new Map(); let seq = 0; let isReady = false; const errors = [];
+    const onMsg = (ev) => {
+      const m = ev.data; if (ev.source !== fr.contentWindow || !m || m.tc !== 1) return;
+      if (m.k === 'ack') { const r = waitFor.get(m.seq); if (r) { waitFor.delete(m.seq); r(); } }
+      else if (m.k === 'ready') { isReady = true; if (ready.res) ready.res(); }
+      else if (m.k === 'err') { errors.push(m.msg); (window.__programErrors = window.__programErrors || []).push(m.msg); }
+    };
+    window.addEventListener('message', onMsg);
+    const ready = {}; ready.p = new Promise((res) => { ready.res = res; setTimeout(res, 8000); });
+    const toData = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(String(r.status)); const b = await r.blob(); if (b.size > 8e6) throw new Error('too large'); return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); }); };
+    // when each word is spoken, in the same scene-local seconds seek() receives (the voice starts a beat after the cut)
+    const sc = info.scene; const lead = sc.voStart - sc.start + info.off;
+    const said = String((sc.vo && sc.vo.text) || '').split(/\s+/).filter(Boolean); const al = (sc.vo && sc.vo.words) || [];
+    const words = said.map((w, i) => (al.length === said.length ? { w, s: lead + al[i].s, e: lead + (al[i].e ?? al[i].s) } : { w, s: lead + (sc.voDur * i) / Math.max(1, said.length), e: lead + (sc.voDur * (i + 1)) / Math.max(1, said.length) }));
+    const prep = (async () => {
+      const fontData = {};
+      for (const { fam, files } of programFonts(S)) {
+        fontData[fam] = [];
+        for (const [w, file, wmax, style] of files) { try { fontData[fam].push({ data: await toData(`${fontBase}${file}.woff2`), weight: wmax ? `${w} ${wmax}` : w, style }); } catch { /* a missing face falls back */ } }
+      }
+      const assets = {};
+      for (const [name, id] of Object.entries(p.assets || {})) { try { assets[name] = await toData(assetUrl(id)); } catch { /* an unreadable asset is simply absent */ } }
+      const P = { W, H, CC, dur: sc.dur + info.off, seed: (seed + info.index * 977) >>> 0, words, assets, safe: { top: (TALL ? ST + 70 : 140), bottom: H - (TALL ? 540 : 260), left: 60, right: W - 60 }, fonts: programFonts(S).flatMap(({ fam, files }) => files.map(([w]) => `${w} 20px "${fam}"`)) };
+      fr.srcdoc = programDoc(p.html || '', P, { accent: S.palette.accent, accent2: S.palette.accent2, ink: S.palette.ink, muted: S.palette.muted, bg: S.palette.bg, bg2: S.palette.bg2, card: S.palette.card, line: S.palette.line, accentInk: S.accentInk, fonts: S.fonts }, fontData);
+      await ready.p;
+    })();
+    c.wait(prep);
+    return (lt, d) => {
+      if (!isReady || !fr.contentWindow) return undefined;
+      const id = ++seq;
+      const done = new Promise((res) => { waitFor.set(id, res); setTimeout(() => { if (waitFor.delete(id)) res(); }, 4000); });
+      fr.contentWindow.postMessage({ tc: 'seek', t: lt, d, seq: id }, '*');
+      return done;
     };
   },
 

@@ -39,7 +39,7 @@ const BRAND_TOOL = {
   } },
 };
 
-async function images(p: Project, max = 4) {
+export async function brandImages(p: Project, max = 4) {
   const out: any[] = [];
   const pick = [...p.visuals.filter((v) => /logo/i.test(v.kind || '')), ...p.visuals.filter((v) => !/logo/i.test(v.kind || ''))].slice(0, max);
   for (const v of pick) {
@@ -70,7 +70,7 @@ export async function deriveBrandLanguage(pid: string, instruction = ''): Promis
   const out = await callTool<any>({
     model: config.creativeModel, maxTokens: 2500, operation: 'brand_language', what: 'Reading the brand',
     system: 'You are a brand designer. Work out this company\'s visual language from its real material (computed site styles, logo and screenshots below) so a motion designer can make videos that look like the company made them, not like a template. Use the brand\'s own colours: sample from the images and the computed styles; do not invent a palette. Pick the closest available fonts. If the person gave an instruction, it overrides what the material suggests. Be specific about shapes and motion; avoid generic words.',
-    tool: BRAND_TOOL, content: [...(await images(p)), { type: 'text', text: evidence }],
+    tool: BRAND_TOOL, content: [...(await brandImages(p)), { type: 'text', text: evidence }],
   });
   const base = DIRECTIONS[out.base] ? out.base : 'editorial';
   const bp = DIRECTIONS[base].palette as Record<string, string>;

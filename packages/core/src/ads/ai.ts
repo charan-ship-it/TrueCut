@@ -10,6 +10,8 @@ import { toJpeg } from '../render/media';
 import { verifyFact, numbersIn, checkScenes } from '@truecut/shared/facts';
 import type { Fact, Project, Question, Scene, Visual } from '@truecut/shared/types';
 import { SCENE_TYPES } from '@truecut/engine/timeline.js';
+import { sanitizeProgram } from '@truecut/engine/program.js';
+import { programsEnabled, authorPrograms, MAX_PROGRAMS } from '../design/program';
 import { sanitizeMarkup } from '@truecut/engine/talk.js';
 import { timed } from '../system/log';
 import { DESIGN_PROCESS, DESIGN_CRAFT, DESIGN_PLAYBOOK, EXEMPLARS, critiqueDrawings } from '../design/craft';
@@ -37,7 +39,7 @@ Scene library: building blocks (type → props), for when a block draws exactly 
 - custom: { html: "<svg viewBox='0 0 1080 1080'>…</svg>" (or plain HTML) with a <style> block of CSS @keyframes } → FREEHAND: when no scene above fits the idea, DRAW the scene yourself in this company's own visual language (see the brand block). Rules: design in a 1080×1080 viewBox, centred with 70px margins (it is centred in taller frames); use the theme colours via var(--a) accent, var(--a2), var(--cr) ink, var(--bg), var(--card), var(--mu), var(--ln); animate with CSS keyframes (animation: name .8s ease-out both; animation-delay: .3s) so it builds in step with the voice line; one clear idea, plain shapes, a few big labels (≤24 chars, large type), at most ~6000 characters; NO scripts, handlers, links or external images (a real screenshot may be used as <img data-asset="visualId">). Any number or name drawn must come from an approved fact. Use it when it explains the idea better than a template (a diagram, a custom metaphor, how things connect), and use a template scene when one fits well.
 - end: { image?: visualId, shape?, wordmark: "product name", tagline: "≤40 chars", cta: "button text", url?: "domain", byline?: "by Company" }
 Durations are automatic (from the voice line). Scene type guidance:
-${Object.entries(SCENE_TYPES).map(([k, v]: any) => `  · ${k} — ${v.desc}`).join('\n')}
+${Object.entries(SCENE_TYPES).filter(([k]) => k !== 'program').map(([k, v]: any) => `  · ${k} — ${v.desc}`).join('\n')}
 `;
 
 const RULES = `
@@ -52,6 +54,23 @@ Creative rules (non-negotiable):
 7. Pacing — HARD LIMIT: the narrator reads ~2.4 words/second and every scene has a minimum on-screen time (~2.5-3.5s), so total spoken words across ALL scenes must be ≤ 2.0 × target seconds (30s → ≤ 60 words, 15s → ≤ 30, 45s → ≤ 90), and the scene count is capped: 15s → 4 scenes (5 at most), 30s → 7-8 scenes, 45s → 10-11 scenes, 60s → 13-14. Most lines are 4-9 words; some scenes can be silent (vo: \"\").
 8. "status" (optional) is a 2-5 word live status line shown in the HUD after the reveal, e.g. "Scoring 457 ideas".
 `;
+
+/** The scene menu Nick sees. With programs on, "program" replaces the old freehand "custom": the scene is drawn by its own step, with the art direction, the real assets and a look-and-fix loop. */
+export function sceneSpec(): string {
+  if (!programsEnabled()) return SCENE_SPEC;
+  return SCENE_SPEC
+    .replace(/"custom" is NOT a fallback, it is your main tool for the hook, the central explanation and the payoff\./, '"program" is your main tool: use it for the hook, the central explanation, the payoff and most scenes in between (at most ' + MAX_PROGRAMS + ' per film). Use a block only when it draws exactly the picture you found, and keep the reveal and the end card as blocks.')
+    .replace(/^- custom: .*$/m, '- program: { idea: "the ONE picture that makes this line obvious with the sound off, drawn from THIS company\'s own world: objects, layout, what moves on which spoken word, the end state that holds (2-3 concrete sentences)", assets?: {"name": visualId} (0-3 real visuals that carry the idea: the logo, a screenshot, a person), text?: ["every word/number that will be on screen"] } → the scene is written as a small animated web program by a motion designer who is shown your idea, the brand language and the assets. Do NOT write the drawing yourself and do not put html here. The idea must be specific to the company and must not be a generic diagram of boxes and arrows.')
+    .replace(/^ {2}· custom — .*$/m, '  · program — ' + (SCENE_TYPES as any).program.desc);
+}
+
+/** The storyboard tool, with "program" selectable (and "custom" retired) when programs are on. */
+function storyTool() {
+  if (!programsEnabled()) return STORY_TOOL;
+  const t: any = JSON.parse(JSON.stringify(STORY_TOOL));
+  t.input_schema.properties.scenes.items.properties.type.enum = Object.keys(SCENE_TYPES).filter((k) => k !== 'custom');
+  return t;
+}
 
 export { callTool } from '../system/claude';
 import { callTool } from '../system/claude';
@@ -181,7 +200,7 @@ const STORY_TOOL = {
       brief: { type: 'object', properties: { title: { type: 'string' }, concept: { type: 'string' }, insight: { type: 'string' }, audience: { type: 'string' }, proposition: { type: 'string' }, hook: { type: 'string' } } },
       scenes: { type: 'array', items: { type: 'object', required: ['idea', 'type', 'vo', 'props'], properties: {
         idea: { type: 'string', description: 'FIRST decide this: the picture that makes this moment obvious with the sound off, in one specific sentence about THIS company and THIS line. Then choose type.' },
-        type: { type: 'string', enum: Object.keys(SCENE_TYPES) },
+        type: { type: 'string', enum: Object.keys(SCENE_TYPES).filter((k) => k !== 'program') }, // 'program' is authored by its own step, never picked from the menu
         vo: { type: 'string', description: 'the spoken line (usually 4-9 words; respect the total word budget)' },
         caption: { type: 'string' }, status: { type: 'string' },
         props: { type: 'object' }, facts: { type: 'array', items: { type: 'string' } }, notes: { type: 'string', description: 'why this scene, in one line' } } } },
@@ -229,8 +248,8 @@ export async function storyboard(pid: string, log: Log) {
     log('Writing the brief and storyboard with Claude…', 20);
     out = await callTool<any>({
       model: config.creativeModel, maxTokens: 16000,
-      system: `You are an award-winning motion designer and senior B2B marketer. You write 15-45 second motion-graphics ads for LinkedIn and Instagram that feel alive every second, built ONLY from verified product reality. You think like a product manager (one clear proposition), a copywriter (spoken lines that land) and an editor (beats on a 120 BPM grid), and you design like a top motion designer: you start from what the person needs, not from a template.\n${DESIGN_PROCESS}${DESIGN_CRAFT}${DESIGN_PLAYBOOK}${EXEMPLARS}${RULES}\n${SCENE_SPEC}${skills}`,
-      tool: STORY_TOOL,
+      system: `You are an award-winning motion designer and senior B2B marketer. You write 15-45 second motion-graphics ads for LinkedIn and Instagram that feel alive every second, built ONLY from verified product reality. You think like a product manager (one clear proposition), a copywriter (spoken lines that land) and an editor (beats on a 120 BPM grid), and you design like a top motion designer: you start from what the person needs, not from a template.\n${DESIGN_PROCESS}${DESIGN_CRAFT}${DESIGN_PLAYBOOK}${EXEMPLARS}${RULES}\n${sceneSpec()}${skills}`,
+      tool: storyTool(),
       content: [{ type: 'text', text: storyContext(p) + '\n\nWrite the storyboard now via record_storyboard.' }],
     });
   } else {
@@ -244,6 +263,7 @@ export async function storyboard(pid: string, log: Log) {
     pp.audioFile = undefined; pp.audioHash = undefined;
     pp.stage = 'storyboard';
   });
+  if (programsEnabled()) await timed('storyboard', 'programs', { project: pid }, () => authorPrograms(pid, log)).catch((e) => log('Scene drawing failed: ' + (e?.message || e)));
   if (config.anthropicKey) await timed('storyboard', 'review', { project: pid }, () => reviewDrawings(pid, log)).catch(() => {});
   if (config.anthropicKey) {
     const bad = checkScenes(await getProject(pid)).filter((i) => i.level === 'error' && i.sceneId);
@@ -283,6 +303,15 @@ export function normalizeScene(p: Project, s: any): Scene {
   let type = SCENE_TYPES[s.type as keyof typeof SCENE_TYPES] ? s.type : 'headline';
   const vids = new Set(p.visuals.map((v) => v.id));
   const props = { ...(s.props || {}) };
+  if (type === 'program') {
+    const html = sanitizeProgram(String(props.html || ''));
+    const moves = /window\.seek|@keyframes|\.animate\(/.test(html); // a program with no motion is just a still: let the headline scene carry the line
+    const idea = String(s.idea || props.idea || '').trim();
+    if (html.length >= 40 && moves) props.html = html;
+    else if (idea && programsEnabled()) { delete props.html; props.idea = idea; } // waits for its drawing (authorPrograms); falls back to a headline if that fails
+    else { type = 'headline'; props.lines = props.lines || splitLines(String((typeof s.vo === 'string' ? s.vo : s.vo?.text) || props.title || '')); delete props.html; }
+    if (props.assets && typeof props.assets === 'object') props.assets = Object.fromEntries(Object.entries(props.assets as Record<string, string>).filter(([, id]) => vids.has(String(id))));
+  }
   if (type === 'custom') {
     const html = sanitizeMarkup(String(props.html || props.svg || '')); delete props.svg;
     if (!/<(svg|div)/i.test(html)) { type = 'headline'; props.lines = props.lines || splitLines(String((typeof s.vo === 'string' ? s.vo : s.vo?.text) || props.title || '')); delete props.html; }
@@ -324,9 +353,10 @@ export async function reviseScene(pid: string, sceneId: string, instruction: str
   const sc = p.scenes.find((s) => s.id === sceneId);
   if (!sc) throw new Error('Scene not found');
   if (!config.anthropicKey) throw new MissingKey('anthropic', 'Revising a scene');
+  if (programsEnabled() && sc.type === 'program' && sc.props?.html) { await authorPrograms(pid, () => {}, [sceneId], instruction); return; }
   const out = await callTool<any>({
     model: config.creativeModel, maxTokens: 4000,
-    system: `You are the motion designer on this ad. Revise ONE scene per the instruction. Keep the scene type unless the instruction asks to change it, or unless the instruction asks for something a library block cannot show, in which case draw it freehand (custom).\n${DESIGN_PROCESS}${DESIGN_CRAFT}${DESIGN_PLAYBOOK}${EXEMPLARS}${RULES}\n${SCENE_SPEC}${await skillBlock(pid, 'storyboard', p).catch(() => '')}${brandBlock(p)}`,
+    system: `You are the motion designer on this ad. Revise ONE scene per the instruction. Keep the scene type unless the instruction asks to change it, or unless the instruction asks for something a library block cannot show, in which case draw it freehand (custom).\n${DESIGN_PROCESS}${DESIGN_CRAFT}${DESIGN_PLAYBOOK}${EXEMPLARS}${RULES}\n${sceneSpec()}${await skillBlock(pid, 'storyboard', p).catch(() => '')}${brandBlock(p)}`,
     tool: { name: 'record_scene', description: 'The revised scene', input_schema: STORY_TOOL.input_schema.properties.scenes.items },
     content: [{ type: 'text', text: `${storyContext(p)}\n\nFULL STORYBOARD (for context):\n${p.scenes.map((s, k) => `${k + 1}. [${s.type}] ${s.vo?.text || ''}`).join('\n')}\n\nSCENE TO REVISE:\n${JSON.stringify({ type: sc.type, vo: sc.vo?.text, caption: sc.caption, status: sc.status, props: sc.props, facts: sc.facts })}\n\nINSTRUCTION: ${instruction}` }],
   });

@@ -29,6 +29,7 @@ import { useBuiltins, chooseSkills, skillBlock, projectSkills, toggleSkill } fro
 import type { Angle, ChatMsg, FormatId, Project } from '@truecut/shared/types';
 
 import { slog } from '../system/log';
+import { programsEnabled } from '../design/program';
 import { briefCandidate, readBrief, briefSummary, briefBlock } from './brief';
 import { normalizeForm, FORM_SPEC, ASK_GUIDE } from './form';
 import { detectSources, type Attachment } from '@truecut/shared/detect';
@@ -305,8 +306,16 @@ async function afterAnswers(pid: string, answers: Record<string, string>, jobId:
   const angles = await proposeAngles(pid);
   await updateProject(pid, (p) => { p.angles = angles; });
   await pr.finish('Three ways to tell it');
+  // A customer who wrote a brief already told us what they want: go with the angle that follows it best (the angles are written with it first) and keep the other
+  // two on the card, so changing it is one click. Without a brief, the choice is theirs.
+  const first = p0brief(await getProject(pid)) ? angles[0] : null;
+  if (first) {
+    await post(pid, { role: 'nick', text: `Going with **${first.title}**: “${first.hook}” It follows your brief most closely. The other two ways to tell it are below if you'd rather switch, and I'll redo the storyboard.`, cards: [{ kind: 'angles' }] });
+    return pickAngle(pid, first.id, jobId);
+  }
   await post(pid, { role: 'nick', text: 'Here are three different ways to tell this story. Pick one, or tell me what you have in mind.', cards: [{ kind: 'angles' }] });
 }
+const p0brief = (p: Project) => !!p.intake.request;
 
 const ANGLE_TOOL = {
   name: 'record_angles', description: 'Three distinct creative angles for the video.',
@@ -329,7 +338,7 @@ async function proposeAngles(pid: string): Promise<Angle[]> {
     try {
       const out = await callTool<any>({
         model: config.creativeModel, maxTokens: 3000,
-        system: `You are a creative director. Propose three angles for a ${p.intake.length}s motion-graphics ad that are GENUINELY different from each other — different emotional route, different structure, different look. Hooks must be built only from the facts listed (no invented numbers). Directions available:\n${Object.entries(DIRECTIONS).map(([k, d]: any) => `- ${k}: ${d.vibe}`).join('\n')}\nPick a different direction for each angle.${skills}`,
+        system: `You are a creative director. Propose three angles for a ${p.intake.length}s motion-graphics ad that are GENUINELY different from each other — different emotional route, different structure, different look. Hooks must be built only from the facts listed (no invented numbers). Directions available:\n${Object.entries(DIRECTIONS).map(([k, d]: any) => `- ${k}: ${d.vibe}`).join('\n')}\nPick a different direction for each angle.${p.intake.request ? ' The customer wrote a brief: put the angle that follows it most faithfully FIRST (it will be made without asking), and make the other two real alternatives.' : ''}${skills}`,
         tool: ANGLE_TOOL,
         content: [{ type: 'text', text: `${briefBlock(p).trim() ? briefBlock(p).trim() + '\n\n' : ''}Product: ${p.intake.productName} — ${p.intake.oneLiner}\nAudience: ${p.intake.audience}\nGoal/CTA: ${p.intake.goal} / ${p.intake.cta}\nTone: ${p.intake.tone}\n\n${qa}\n\nFACTS\n${facts}` }],
       });
@@ -437,19 +446,28 @@ export function directionFrom(t: string): string | null {
 async function writeStory(pid: string, jobId: string) {
   const pr = await progress(pid, jobId, 'Writing the storyboard');
   await pr.step('Writing scenes from your verified facts');
-  await storyboard(pid, sublog(pr));
+  await storyboard(pid, sublog(pr), 'write'); // every scene laid out and playing in the preview; the drawings follow
   await pr.step('Running the fact guard');
   if (config.elevenKey) { await pr.step('Casting the voice and choosing the score'); try { const vn = (await getProject(pid)).intake.voiceNote; await castVoices(pid, sublog(pr), vn ? `THE CUSTOMER ASKED FOR THIS VOICE: ${vn}. Cast the closest match from the library.` : ''); } catch (e: any) { await pr.fail(e.message); } }
   await pr.finish('Storyboard ready');
   const p = await getProject(pid);
-  const errs = checkScenes(p).filter((i) => i.level === 'error');
+  const drawing = programsEnabled() && p.scenes.some((s) => !s.props?.html && (s.type === 'program' || s.props?.idea));
   const words = p.scenes.reduce((a, s) => a + (s.vo?.text || '').split(/\s+/).filter(Boolean).length, 0);
+  const errs = checkScenes(p).filter((i) => i.level === 'error');
   await post(pid, {
     role: 'nick',
-    text: `${p.scenes.length} scenes, ${words} spoken words, in the **${DIRECTIONS[p.style?.preset || 'signal']?.label}** direction. It's playing on the right.${errs.length ? ` ⚠ ${errs.length} line(s) use something I couldn't trace. They're flagged below.` : ' Every number on screen traces back to a source.'}`,
+    text: `${p.scenes.length} scenes, ${words} spoken words, in the **${DIRECTIONS[p.style?.preset || 'signal']?.label}** direction. It's playing on the right${drawing ? ", and I'm drawing each scene now: they replace the placeholders one by one as they finish (a few minutes)" : ''}.${errs.length ? ` ⚠ ${errs.length} line(s) use something I couldn't trace. They're flagged below.` : ''}`,
     cards: [{ kind: 'storyboard' }, ...((await getProject(pid)).cast.members.length ? [{ kind: 'cast' }] : []), { kind: 'directions' }],
-    replies: ['Render it', 'Make the hook punchier', 'Try a different voice', 'Try another look'],
+    replies: drawing ? [] : ['Render it', 'Make the hook punchier', 'Try a different voice', 'Try another look'],
   });
+  if (!drawing) return;
+  const dr = await progress(pid, jobId, 'Drawing the scenes');
+  await dr.step('Drawing each scene as its own animation');
+  await storyboard(pid, sublog(dr), 'draw');
+  await dr.finish('Scenes drawn');
+  const q = await getProject(pid);
+  const left = checkScenes(q).filter((i) => i.level === 'error').length;
+  await post(pid, { role: 'nick', text: `All ${q.scenes.length} scenes are drawn.${left ? ` ⚠ ${left} line(s) use something I couldn't trace. They're flagged below.` : ' Every number on screen traces back to a source.'}`, replies: ['Render it', 'Make the hook punchier', 'Try a different voice', 'Try another look'] });
 }
 
 // ───────────── 4. render ─────────────

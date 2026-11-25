@@ -240,10 +240,11 @@ VISUALS (use by id)
 ${vis || '—'}`;
 }
 
-export async function storyboard(pid: string, log: Log) {
+/** The storyboard in two phases so the person is not left waiting for the drawings: 'write' lays out every scene (a template headline stands in for each drawn scene, in about a minute) and 'draw' replaces them with Claude's drawings one by one as each is finished. 'all' (the default) is both, for the CLI. */
+export async function storyboard(pid: string, log: Log, phase: 'all' | 'write' | 'draw' = 'all') {
   const p = await getProject(pid);
-  let out: any;
-  if (config.anthropicKey) {
+  let out: any = { scenes: p.scenes };
+  if (phase !== 'draw') if (config.anthropicKey) {
     const picked = await chooseSkills(pid).catch(() => null);
     if (picked) log(`Following your team's skills: ${picked.names.join(', ')}`, 18);
     const skills = (await skillBlock(pid, 'storyboard').catch(() => '')) + brandBlock(p);
@@ -258,15 +259,17 @@ export async function storyboard(pid: string, log: Log) {
     log('No Anthropic API key (Settings → API keys): building a template storyboard from the facts', 20);
     out = templateStoryboard(p);
   }
-  log('Validating scenes…', 85);
-  await updateProject(pid, (pp) => {
-    pp.brief = { title: '', concept: '', insight: '', audience: '', proposition: '', hook: '', ...(out.brief || {}) };
-    pp.scenes = (out.scenes || []).map((s: any): Scene => normalizeScene(pp, s));
-    pp.audioFile = undefined; pp.audioHash = undefined;
-    pp.stage = 'storyboard';
-  });
-  if (programsEnabled()) await timed('storyboard', 'programs', { project: pid }, () => authorPrograms(pid, log)).catch((e) => log('Scene drawing failed: ' + (e?.message || e)));
-  if (config.anthropicKey) await timed('storyboard', 'review', { project: pid }, () => reviewDrawings(pid, log)).catch(() => {});
+  if (phase !== 'draw') {
+    log('Validating scenes…', 85);
+    await updateProject(pid, (pp) => {
+      pp.brief = { title: '', concept: '', insight: '', audience: '', proposition: '', hook: '', ...(out.brief || {}) };
+      pp.scenes = (out.scenes || []).map((s: any): Scene => normalizeScene(pp, s));
+      pp.audioFile = undefined; pp.audioHash = undefined;
+      pp.stage = 'storyboard';
+    });
+  }
+  if (phase !== 'write' && programsEnabled()) await timed('storyboard', 'programs', { project: pid }, () => authorPrograms(pid, log)).catch((e) => log('Scene drawing failed: ' + (e?.message || e)));
+  if (phase !== 'write' && config.anthropicKey) await timed('storyboard', 'review', { project: pid }, () => reviewDrawings(pid, log)).catch(() => {});
   if (config.anthropicKey) {
     const bad = checkScenes(await getProject(pid)).filter((i) => i.level === 'error' && i.sceneId);
     const ids = [...new Set(bad.map((b) => b.sceneId))];

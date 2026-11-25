@@ -54,7 +54,11 @@ function App({ children }: { children: React.ReactNode }) {
       <div className={`app ${collapsed ? 'collapsed' : ''}`}>
         <aside className="side">
           <div className="row between" style={{ paddingRight: 2 }}>
-            <Link href="/" className="brand"><TrueCutMark /><span className="hide-c"><b>TrueCut</b><small>by AIX</small></span></Link>
+            <Link href="/" className="brand" aria-label="TrueCut by AIX">
+              {/* the brand kit's lockup (it carries "by AIX"), one per theme; the icon-only sidebar shows the app icon */}
+              <span className="hide-c brand-lockup"><img className="lk-on-dark" src="/brand/truecut-lockup-on-dark.svg" alt="TrueCut by AIX" /><img className="lk-on-light" src="/brand/truecut-lockup-on-light.svg" alt="" /></span>
+              <span className="show-c"><TrueCutMark /></span>
+            </Link>
             <button className="btn ghost icon sm hide-c" title="Collapse sidebar (⌘\)" onClick={toggle}><I.side /></button>
           </div>
           {collapsed && <button className="navbtn" title="Expand sidebar" onClick={toggle} style={{ justifyContent: 'center' }}><I.side /></button>}

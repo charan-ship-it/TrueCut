@@ -1,4 +1,3 @@
-import { useId } from 'react';
 // Inline icon set (1.6px strokes) — no icon dependency.
 const P = (d: string | JSX.Element, s = 16) => (props: { size?: number; style?: any }) => (
   <svg width={props.size || s} height={props.size || s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" style={props.style}>{typeof d === 'string' ? <path d={d} /> : d}</svg>
@@ -41,20 +40,18 @@ export const I = {
   mic: P(<><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>),
   spark: P('M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6'),
 };
-/** The TrueCut mark: a play button sliced by a single blade cut, halves knocked slightly apart. Fixed brand colours (never re-tinted per project). */
+/** The TrueCut mark as the app icon: a play triangle cut into two halves (orange and white, the second knocked slightly apart) on an orange rounded square.
+ *  From the brand kit (apps/web/public/brand/truecut-app-icon-rounded.svg); fixed brand colours, never re-tinted per project. */
 export function TrueCutMark({ size = 28, title = 'TrueCut' }: { size?: number; title?: string }) {
-  const u = useId().replace(/:/g, '');
-  const tri = 'M24 17 L24 47 L49 32 Z';
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label={title} style={{ flex: 'none', display: 'block' }}>
-      <defs>
-        <linearGradient id={`g${u}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FF8A34" /><stop offset="1" stopColor="#E5590A" /></linearGradient>
-        <clipPath id={`lo${u}`}><path d="M0 64 L0 44.5 L64 16.5 L64 64 Z" /></clipPath>
-        <clipPath id={`hi${u}`}><path d="M0 0 L64 0 L64 16.5 L0 44.5 Z" /></clipPath>
-      </defs>
-      <rect x="2" y="2" width="60" height="60" rx="17" fill={`url(#g${u})`} />
-      <g clipPath={`url(#lo${u})`}><path d={tri} fill="#FFF6EC" stroke="#FFF6EC" strokeWidth="6" strokeLinejoin="round" /></g>
-      <g transform="translate(2.2 -2.6)"><g clipPath={`url(#hi${u})`}><path d={tri} fill="#FFF6EC" stroke="#FFF6EC" strokeWidth="6" strokeLinejoin="round" /></g></g>
+    <svg width={size} height={size} viewBox="0 0 1024 1024" role="img" aria-label={title} style={{ flex: 'none', display: 'block' }}>
+      <rect width="1024" height="1024" rx="230" fill="#f47920" />
+      <svg x="192" y="192" width="640" height="640" viewBox="9 7 52 52">
+        <g transform="translate(-4 1)" strokeWidth="4" strokeLinejoin="round">
+          <path d="M18 10L33.2 19.8L28.3 47.4L18 54Z" fill="#ffffff" stroke="#ffffff" />
+          <path d="M33.2 19.8L52 32L28.3 47.4Z" transform="translate(8 -2)" fill="#0b0b0f" stroke="#0b0b0f" />
+        </g>
+      </svg>
     </svg>
   );
 }

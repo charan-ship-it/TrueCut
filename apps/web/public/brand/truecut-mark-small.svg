@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 2 48 60"><mask id="slita" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="#fff"/><path d="M36 4L26 60" stroke="#000" stroke-width="6"/></mask><path d="M18 12L50 32L18 52Z" fill="#f47920" stroke="#f47920" stroke-width="8" stroke-linejoin="round" mask="url(#slita)"/></svg>

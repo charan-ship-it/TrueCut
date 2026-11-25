@@ -12,3 +12,4 @@ Add one when a change would surprise someone reading the code later. Number them
 | [0005](0005-aix-core-auth.md) | Sign-in and access through AIX Core; Clerk organisations are workspaces |
 | [0005](0005-models-keys-and-usage.md) | Claude Opus 5.5 by default, bring-your-own keys, a usage ledger and budgets |
 | [0006](0006-screenshot-library-and-extension.md) | A team screenshot library fed by a Chrome extension |
+| [0007](0007-scene-programs.md) | Scenes written as sandboxed programs: one art direction, a look-and-fix loop, measured composition |

@@ -4,7 +4,7 @@
 import { layout, FORMATS, localOffset, SCENE_TYPES } from './timeline.js';
 import { resolveStyle, fontFaceCss, rgb } from './styles.js';
 import { sanitizeMarkup } from './talk.js';
-import { programDoc, programFonts, programText } from './program.js';
+import { programDoc, programFonts, programText, programSafe } from './program.js';
 
 const cl = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const pr = (t, a, b) => cl((t - a) / (b - a));
@@ -834,7 +834,13 @@ export const SCENES = {
   // network and no timers; this player is its only clock. Each frame the player posts the time and the program answers
   // when it has drawn it, so a render can wait for it and stay frame-exact.
   program(e, p, c, info) {
-    const { W, H, S, CC, TALL, ST, assetUrl, fontBase, seed } = c;
+    if (!p.html) { // a program that was never drawn must not render blank: carry its line as a headline
+      const words = String((info.scene.vo && info.scene.vo.text) || '').split(/\s+/).filter(Boolean); const lines = []; let cur = '';
+      for (const w of words) { if (cur && (cur + ' ' + w).length > 20) { lines.push(cur); cur = w; } else cur = (cur + ' ' + w).trim(); }
+      if (cur) lines.push(cur);
+      return SCENES.headline(e, { lines: lines.slice(0, 3) }, c, info);
+    }
+    const { W, H, S, CC, assetUrl, fontBase, seed } = c;
     const box = mk(e, 'div', 'ab', { left: 0, top: 0, width: W + 'px', height: H + 'px', overflow: 'hidden' });
     const fr = document.createElement('iframe');
     fr.setAttribute('sandbox', 'allow-scripts'); fr.setAttribute('scrolling', 'no'); fr.setAttribute('title', 'scene');
@@ -864,7 +870,7 @@ export const SCENES = {
       }
       const assets = {};
       for (const [name, id] of Object.entries(p.assets || {})) { try { assets[name] = await toData(assetUrl(id)); } catch { /* an unreadable asset is simply absent */ } }
-      const P = { W, H, CC, ids: Object.fromEntries(Object.entries(p.assets || {}).map(([n, id]) => [id, n])), dur: sc.dur + info.off, seed: (seed + info.index * 977) >>> 0, words, assets, safe: { top: (TALL ? ST + 70 : 140), bottom: H - (TALL ? 570 : 290), left: 60, right: W - 60 }, fonts: programFonts(S).flatMap(({ fam, files }) => files.map(([w]) => `${w} 20px "${fam}"`)) };
+      const P = { W, H, CC, ids: Object.fromEntries(Object.entries(p.assets || {}).map(([n, id]) => [id, n])), dur: sc.dur + info.off, seed: (seed + info.index * 977) >>> 0, words, assets, safe: programSafe(W, H), fonts: programFonts(S).flatMap(({ fam, files }) => files.map(([w]) => `${w} 20px "${fam}"`)) };
       fr.srcdoc = programDoc(p.html || '', P, { accent: S.palette.accent, accent2: S.palette.accent2, ink: S.palette.ink, muted: S.palette.muted, bg: S.palette.bg, bg2: S.palette.bg2, card: S.palette.card, line: S.palette.line, accentInk: S.accentInk, fonts: S.fonts }, fontData);
       await ready.p;
     })();

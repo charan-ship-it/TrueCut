@@ -96,4 +96,43 @@ describe('composition measurement', () => {
       expect(off).toBeLessThan(30);                                          // and now measures as centred
     } finally { await rig.close(); }
   }, 120000);
+
+  it('works in the live preview too: the player in an iframe, driven by messages like the app does, draws the sandboxed scene at the time it is told', async () => {
+    const root = path.join(ROOT, 'packages', 'engine', 'src');
+    const comp = { title: 't', brand: { name: 'A', product: 'A', accent: '#F47920' }, assets: {}, captions: false, style: { preset: 'editorial' },
+      scenes: [{ id: 's1', type: 'program', props: { html: '<div id="m" style="position:absolute;left:100px;top:300px;font-size:60px">x</div><script>window.seek=function(t){document.getElementById("m").textContent="t="+t.toFixed(2)}</script>' }, vo: { text: 'hello there', duration: 3, words: [] } }] };
+    const srv = http.createServer((req, res) => {
+      const u = (req.url || '/').split('?')[0];
+      if (u === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<iframe id=f src="/player.html?format=4x5" style="width:540px;height:675px"></iframe><script>window.msgs=[];addEventListener("message",e=>msgs.push(e.data))</script>'); }
+      const f = path.join(root, u); if (!f.startsWith(root) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : f.endsWith('.js') ? 'text/javascript' : 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const browser = await launchBrowser();
+    try {
+      const page = await browser.newPage();
+      await page.goto(`http://127.0.0.1:${(srv.address() as any).port}/`);
+      const send = (m: any) => page.evaluate((m) => (document.getElementById('f') as HTMLIFrameElement).contentWindow!.postMessage(m, '*'), m);
+      await page.waitForFunction(() => (window as any).msgs.some((m: any) => m.type === 'nm:want'), null, { timeout: 15000 });
+      await send({ type: 'nm:comp', comp });
+      await page.waitForFunction(() => (window as any).msgs.some((m: any) => m.type === 'nm:ready'), null, { timeout: 20000 });
+      await send({ type: 'nm:seek', t: 1.25 });
+      // the scene's iframe is two levels down (app page > player > sandboxed scene); poll until it has drawn the time it was told
+      await page.waitForFunction(() => { const pf = (window as any).frames[0]; return pf && pf.document.querySelector('iframe[sandbox]'); }, null, { timeout: 10000 });
+      const handle = await page.evaluateHandle(() => (window as any).frames[0].document.querySelector('iframe[sandbox]'));
+      const sandbox = await (await handle.asElement()!.contentFrame())!;
+      await sandbox.waitForFunction(() => document.getElementById('m')!.textContent === 't=1.25', null, { timeout: 10000 });
+      await send({ type: 'nm:seek', t: 2.5 });
+      await sandbox.waitForFunction(() => document.getElementById('m')!.textContent === 't=2.50', null, { timeout: 10000 });
+      expect(await handle.asElement()!.getAttribute('sandbox')).toBe('allow-scripts'); // and it is still the locked-down sandbox, never same-origin
+    } finally { await browser.close(); srv.close(); }
+  }, 90000);
+
+  it('never renders a blank scene: a program that was never drawn falls back to its line as a headline', async () => {
+    const rig = await openRig(proj.id);
+    try {
+      const st = await stillsOf(rig, proj, { ...scene, vo: { text: 'Every cup starts with a lump of clay' } }, '');
+      expect(st.four.every((b) => b.length > 8000)).toBe(true);   // not an empty frame
+    } finally { await rig.close(); }
+  }, 90000);
 });

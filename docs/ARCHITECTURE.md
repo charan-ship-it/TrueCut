@@ -144,3 +144,13 @@ Templates are a starting point, not a ceiling. Two mechanisms let Nick go beyond
 
 - **Brand language** (`packages/core/src/brand/language.ts`): from the site's computed styles, logo and screenshots, Nick derives a palette, fonts, shapes and mood that become the project's look (`Project.brandLanguage`). It is injected into every storyboard, talk plan and revision prompt. Picking a preset direction by hand drops it.
 - **Freehand drawings**: the `custom` ad scene (`SCENES.custom` in `runtime.js`) and the `custom` founder-talk visual (`TOOLKIT.custom` in `talk.js`). Nick writes SVG/HTML plus CSS keyframes; `sanitizeMarkup` reduces it to drawing (no scripts, handlers, frames or network), and the scene clock drives the animations (`getAnimations().currentTime`) so renders are frame-exact. The fact guard reads only the visible text, never CSS or attributes.
+
+### Scene programs (the main way a scene is drawn)
+
+Templates and the freehand `custom` scene are the fallback; the main path is a **scene program**: Nick writes the scene as a small web program in a sandbox that the player drives frame by frame. See [ADR 0007](adr/0007-scene-programs.md) for the decisions and why. Where things live:
+
+- `packages/engine/src/program.js`: the sandbox document, its harness (`window.TC`), the sanitiser and `programSafe` (the one safe-area definition). `runtime.js` has `SCENES.program` (and `reveal`/`end` delegate to it when `props.html` is present).
+- `packages/core/src/design/program.ts`: art direction, authoring, candidates, the look-and-fix loop, the composition measurement and re-centring, `settlePrograms`.
+- `packages/core/src/ads/ai.ts`: the storyboard offers `program` (and not `custom`) when `programsEnabled()`, then calls `authorPrograms`.
+- Knobs: `TRUECUT_PROGRAMS=0` (off), `TRUECUT_CANDIDATES` (drafts for key scenes, default 3), `TRUECUT_EFFORT` / `TRUECUT_EFFORT_DRAFT|REVIEW|DIRECT` (thinking depth), `TRUECUT_PROGRAM_PAGES` (concurrent browser pages, default 6).
+

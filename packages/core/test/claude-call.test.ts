@@ -28,7 +28,7 @@ describe.skipIf(!dbReady)('callTool', () => {
     const out = await runWithContext(ctx(), () => callTool<any>({ model: 'claude-opus-5-5', system: 's', tool, content: [{ type: 'text', text: 'hi' }] }));
     expect(out).toEqual({ ok: true });
     expect(calls[0].key).toBe('sk-test');
-    expect(calls[0].body.tool_choice).toEqual({ type: 'tool', name: 'record_test' });
+    expect(calls[0].body.tool_choice).toEqual({ type: 'auto' }); // Opus 5.5 cannot be forced to call a tool: asked, not forced, from the first request (no wasted 400)
     await new Promise((r) => setTimeout(r, 50));
     const s = await usageSummary(DEFAULT_WORKSPACE_ID);
     expect(s.byOperation.find((r: any) => r.operation === 'test')).toMatchObject({ input: 1000, output: 200 });
@@ -47,6 +47,20 @@ describe.skipIf(!dbReady)('callTool', () => {
       : answer());
     const outs = await Promise.all(Array.from({ length: 5 }, () => runWithContext(ctx(), () => callTool<any>({ model: 'claude-future-2', system: 's', tool, content: [] }))));
     expect(outs).toEqual(Array(5).fill({ ok: true })); // before the fix, all but one of these threw
+  });
+
+  it('forces the tool for a model that allows it, and sends effort only to models that take it', async () => {
+    calls = []; next = () => answer();
+    await runWithContext(ctx(), () => callTool<any>({ model: 'claude-sonnet-4-5', system: 's', tool, content: [], effort: 'high' }));
+    expect(calls[0].body.tool_choice).toEqual({ type: 'tool', name: 'record_test' });
+    expect(calls[0].body.output_config).toBeUndefined();          // Sonnet 4.5 errors on effort
+    calls = [];
+    await runWithContext(ctx(), () => callTool<any>({ model: 'claude-opus-5-5', system: 's', tool, content: [], effort: 'xhigh' }));
+    expect(calls[0].body.output_config).toEqual({ effort: 'xhigh' });
+    expect(calls[0].body.thinking).toBeUndefined();               // thinking is always on there: never a disabled or budgeted config (a 400)
+    calls = [];
+    await runWithContext(ctx(), () => callTool<any>({ model: 'claude-opus-5-5', system: 's', tool, content: [] }));
+    expect(calls[0].body.output_config).toBeUndefined();          // unset stays the API default
   });
 
   it('stops at the monthly budget', async () => {

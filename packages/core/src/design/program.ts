@@ -12,17 +12,26 @@ import path from 'node:path';
 import { ROOT, config } from '@truecut/config';
 import { getProject, updateProject } from '@truecut/db';
 import { projectPath } from '@truecut/storage';
-import { toComposition } from '@truecut/shared/compose';
+import { toComposition, layoutOf } from '@truecut/shared/compose';
 import { checkScenes } from '@truecut/shared/facts';
 import type { Project, Scene } from '@truecut/shared/types';
-import { sanitizeProgram, programText } from '@truecut/engine/program.js';
+import { sanitizeProgram, programText, programSafe } from '@truecut/engine/program.js';
 import { launchBrowser } from '../render/browser';
-import { callTool } from '../system/claude';
+import { callTool, type Effort } from '../system/claude';
 import { slog, timed } from '../system/log';
 import { brandBlock, brandImages } from '../brand/language';
 import { DESIGN_CRAFT } from './craft';
 
 type Log = (msg: string, pct?: number) => void;
+
+/** How hard the model thinks for each kind of call here. `medium` (Opus 5.5's own default, set explicitly): measured on the same six scenes, `high` scored +0.3 on average (6.25 to 6.52, within the critic's noise) for 2.6x the time and no visible step in the films; `xhigh` was unusable at the old token budget. TRUECUT_EFFORT overrides all of them; TRUECUT_EFFORT_DRAFT / _REVIEW / _DIRECT override one. */
+const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const effortFor = (kind: 'draft' | 'review' | 'direct'): Effort => {
+  const v = (process.env[`TRUECUT_EFFORT_${kind.toUpperCase()}`] || process.env.TRUECUT_EFFORT || '') as Effort;
+  return EFFORTS.includes(v) ? v : 'medium';
+};
+/** Thinking counts against max_tokens, so a draft at a higher effort needs far more room than the code alone: at `xhigh` and a 14,000 budget every draft ran out of tokens (190s each, no answer). */
+const draftTokens = () => (['high', 'xhigh', 'max'].includes(effortFor('draft')) ? 40000 : 14000);
 
 /** Programs are on whenever there is an AI key, unless TRUECUT_PROGRAMS=0 (the old template-and-freehand path). */
 export const programsEnabled = () => !!config.anthropicKey && process.env.TRUECUT_PROGRAMS !== '0';
@@ -94,7 +103,7 @@ async function artDirect(pid: string, log: Log): Promise<MotionConcept> {
   const facts = p.facts.filter((f) => f.approved && f.status !== 'rejected').slice(0, 25).map((f) => `- ${f.statement}`).join('\n');
   log('Art direction: finding the one visual idea for the whole film…', 87);
   const out = await timed('program', 'artdirect', { project: pid }, async () => callTool<MotionConcept>({
-    model: config.creativeModel, maxTokens: 5000, operation: 'art_direction', what: 'Art-directing the film',
+    model: config.creativeModel, maxTokens: 5000, operation: 'art_direction', what: 'Art-directing the film', effort: effortFor('direct'),
     system: `You are the art director of a motion-graphics studio. Before any scene is drawn you decide what the whole film LOOKS and FEELS like, so it is one authored piece and could belong to no other company. You look at the company's own site, logo and screenshots (below), its brand language and its story, and you find the visual idea, the world it lives in and the devices that recur. You write for a motion designer who will draw each scene as code.\n${DESIGN_CRAFT}\nBe specific and opinionated. Reject the defaults: dark grid + orange accent, generic dashboards, boxes and arrows, stock gradients. Use the brand language below as the ground truth for palette, type, shapes and mood.${brandBlock(p)}`,
     tool: CONCEPT_TOOL,
     content: [...(await brandImages(p, 4)), { type: 'text', text: `Company: ${p.intake.brandName || p.name} — ${p.intake.productName} — ${p.intake.oneLiner}\nAudience: ${p.intake.audience}\nTone: ${p.intake.tone}\nTarget length: ${p.intake.length}s\n\nSTORYBOARD (scenes marked PROGRAM are the ones you will direct)\n${lines}\n\nAPPROVED FACTS\n${facts}\n\nVISUALS (ids you may assign to a scene)\n${vis || '—'}\n\nWrite the motion concept now. Include an entry in "scenes" for each of these scene ids: ${scenes.map((s) => s.id).join(', ')}.` }],
@@ -129,7 +138,13 @@ function serve(projectDir: string) {
   return new Promise<{ base: string; close: () => void }>((r) => srv.listen(0, '127.0.0.1', () => r({ base: `http://127.0.0.1:${(srv.address() as any).port}`, close: () => srv.close() })));
 }
 
-const estDur = (vo: string) => Math.min(6.5, Math.max(3.2, (vo.trim().split(/\s+/).filter(Boolean).length / 2.4) + 1.6));
+/** How long the scene will really run, from the engine's own layout rules (the same ones the final film uses), so what the author is told and what is rendered cannot disagree. */
+const sceneLen = (p: Project, scene: Scene): number => { try { return layoutOf(toComposition({ ...p, scenes: [{ ...scene, duration: undefined, vo: scene.vo ? { text: scene.vo.text } : undefined }] } as Project) as any).scenes[0].dur; } catch { return 4; } };
+
+/** At most this many browser pages open at once across everything a run draws: six scenes with three candidates each would otherwise open dozens of Chromium pages at the same moment on a worker with a few GB. */
+class Slots { private busy = 0; private q: (() => void)[] = []; constructor(private n: number) {}
+  async run<T>(fn: () => Promise<T>): Promise<T> { if (this.busy >= this.n) await new Promise<void>((r) => this.q.push(r)); this.busy++; try { return await fn(); } finally { this.busy--; this.q.shift()?.(); } } }
+const pageSlots = new Slots(Math.max(1, Number(process.env.TRUECUT_PROGRAM_PAGES) || 6));
 
 /** One engine server and one Chromium shared by every scene in a run (launching a browser per review was seconds each). */
 type Rig = { base: string; browser: Awaited<ReturnType<typeof launchBrowser>>; close: () => Promise<void> };
@@ -143,13 +158,13 @@ async function openRig(pid: string): Promise<Rig> {
  *  Two things are measured. VISIBLE: anything that differs at all (a faint card edge counts). STRONG: content that actually carries the eye
  *  (bright type, solid shapes); the box, the centre and the balance are taken from it, weighted by how strong each pixel is. */
 export type Compo = { bbox: [number, number, number, number]; sbox: [number, number, number, number]; fillW: number; fillH: number; offset: number; bands: [number, number, number]; coverage: number; fullBleed: boolean; blank: boolean; mid: number };
-// must match what the player gives a program as TC.safe (runtime.js): the HUD above, the (up to two-line) captions below
-const SAFE = { '4x5': { top: 140, bottom: 1060, left: 60, right: 1020, W: 1080, H: 1350 }, '9x16': { top: 320, bottom: 1350, left: 60, right: 1020, W: 1080, H: 1920 } } as const;
+// the same numbers the player gives a program as TC.safe: one definition, in the engine
+const SAFE = { '4x5': { ...programSafe(1080, 1350), W: 1080, H: 1350 }, '9x16': { ...programSafe(1080, 1920), W: 1080, H: 1920 } } as const;
 type Fmt = keyof typeof SAFE;
 const EMPTY_PROGRAM = '<div></div><script>window.seek=function(){}</script>';
 
 async function measure(rig: Rig, drawn: Buffer, empty: Buffer, fmt: Fmt): Promise<Compo> {
-  const safe = SAFE[fmt]; const page = await rig.browser.newPage();
+  const safe = SAFE[fmt]; const page = await pageSlots.run(() => rig.browser.newPage());
   try {
     await page.goto('about:blank');
     // the worker runs this file through tsx/esbuild, which wraps named functions in a __name helper that does not exist inside the page they are sent to
@@ -196,11 +211,10 @@ const compoIssues = (m: Compo | null, fmt: Fmt): string[] => {
 /** Render the scene alone, in the real player: four moments in 4:5 and the held end frame in 9:16 (for the critic), plus the measured composition of the held frame. */
 async function stillsOf(rig: Rig, p: Project, scene: Scene, html: string): Promise<Stills> {
   const errors: string[] = [];
-  const dur = estDur(scene.vo?.text || '');
   const role = scene.type === 'reveal' || scene.type === 'end' ? scene.type : 'program';
-  const mk = (h: string): any => toComposition({ ...p, scenes: [{ ...scene, type: role, props: { ...scene.props, html: h }, vo: { text: scene.vo?.text || '', duration: dur - 1.0 } as any, duration: dur }] } as Project);
+  const mk = (h: string): any => toComposition({ ...p, scenes: [{ ...scene, type: role, props: { ...scene.props, html: h }, vo: { text: scene.vo?.text || '' } as any, duration: undefined }] } as Project);
   const drawn = mk(html), empty = mk(EMPTY_PROGRAM);
-  const shoot = async (comp: any, format: Fmt, times: number[], png: number | null) => {
+  const shoot = (comp: any, format: Fmt, times: number[], png: number | null) => pageSlots.run(async () => {
     const page = await rig.browser.newPage({ viewport: { width: SAFE[format].W, height: SAFE[format].H } });
     page.on('pageerror', (e) => errors.push(String(e.message)));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
@@ -218,7 +232,7 @@ async function stillsOf(rig: Rig, p: Project, scene: Scene, html: string): Promi
       errors.push(...(await page.evaluate(() => (window as any).__programErrors || [])));
       return { out, held, total };
     } finally { await page.close().catch(() => {}); }
-  };
+  });
   const HELD = 0.9; // the held end state, before any exit
   const [a, e45, b, e916] = await Promise.all([
     shoot(drawn, '4x5', [0.04, 0.32, 0.62, 0.97], HELD), shoot(empty, '4x5', [], HELD),
@@ -286,12 +300,12 @@ const roleBrief = (s: Scene) => s.type === 'reveal'
   : '';
 const sceneBrief = (c: Ctx) => {
   const e = c.entry;
-  return `THE FILM (art direction, follow it)\nConcept: ${c.concept.concept}\nWorld: ${c.concept.world}\nMotifs: ${c.concept.motifs.join('; ')}\nMotion: ${c.concept.motion.personality} · easing ${c.concept.motion.easing} · ${c.concept.motion.pace}\nType: ${c.concept.type}\nColour: ${c.concept.colour}\nAvoid: ${c.concept.avoid.join('; ')}\n\nTHIS SCENE (${c.scene.id})\n${isRole(c.scene) ? roleBrief(c.scene) + '\n' : ''}Spoken line: "${c.scene.vo?.text || ''}"\nThe picture to draw: ${e?.picture || c.scene.props?.idea || c.scene.notes || '(find it)'}\n${e?.handoff ? `Hands off to the next scene: ${e.handoff}\n` : ''}Before it: ${c.prev ? `"${c.prev.vo?.text || ''}"` : '— (this opens the film)'} · After it: ${c.next ? `"${c.next.vo?.text || ''}"` : '— (this closes the film)'}\nScene length: about ${estDur(c.scene.vo?.text || '').toFixed(1)}s (use TC.dur).\nAPPROVED FACTS you may show (numbers and claims only from here):\n${c.p.facts.filter((f) => f.approved && f.status !== 'rejected').slice(0, 20).map((f) => `- ${f.statement}`).join('\n') || '—'}\nYOUR ASSETS (TC.img('name') / TC.assets.name):\n${c.assets.length ? c.assets.map((a) => `- ${a.name}: ${a.desc}`).join('\n') : '— none: draw everything'}${c.extra ? `\n\n${c.extra}` : ''}`;
+  return `THE FILM (art direction, follow it)\nConcept: ${c.concept.concept}\nWorld: ${c.concept.world}\nMotifs: ${c.concept.motifs.join('; ')}\nMotion: ${c.concept.motion.personality} · easing ${c.concept.motion.easing} · ${c.concept.motion.pace}\nType: ${c.concept.type}\nColour: ${c.concept.colour}\nAvoid: ${c.concept.avoid.join('; ')}\n\nTHIS SCENE (${c.scene.id})\n${isRole(c.scene) ? roleBrief(c.scene) + '\n' : ''}Spoken line: "${c.scene.vo?.text || ''}"\nThe picture to draw: ${e?.picture || c.scene.props?.idea || c.scene.notes || '(find it)'}\n${e?.handoff ? `Hands off to the next scene: ${e.handoff}\n` : ''}Before it: ${c.prev ? `"${c.prev.vo?.text || ''}"` : '— (this opens the film)'} · After it: ${c.next ? `"${c.next.vo?.text || ''}"` : '— (this closes the film)'}\nScene length: about ${sceneLen(c.p, c.scene).toFixed(1)}s (use TC.dur).\nAPPROVED FACTS you may show (numbers and claims only from here):\n${c.p.facts.filter((f) => f.approved && f.status !== 'rejected').slice(0, 20).map((f) => `- ${f.statement}`).join('\n') || '—'}\nYOUR ASSETS (TC.img('name') / TC.assets.name):\n${c.assets.length ? c.assets.map((a) => `- ${a.name}: ${a.desc}`).join('\n') : '— none: draw everything'}${c.extra ? `\n\n${c.extra}` : ''}`;
 };
 
 async function draft(c: Ctx): Promise<{ html: string; text: string[] }> {
   const out = await callTool<any>({
-    model: config.creativeModel, maxTokens: 14000, operation: 'program_author', what: 'Drawing a scene',
+    model: config.creativeModel, maxTokens: draftTokens(), operation: 'program_author', what: 'Drawing a scene', effort: effortFor('draft'),
     system: `You are a senior motion designer who writes scenes as code. Your work is specific, hand-authored and unmistakably this company's, never a template.\n${DESIGN_CRAFT}\n${PROGRAM_GUIDE}${brandBlock(c.p)}\n\nA WORKED PROGRAM (study the craft: canvas drawing from time, timing on a spoken word, easing, held end state. Do NOT copy its subject or look)\n${exemplar()}`,
     tool: PROGRAM_TOOL, content: [{ type: 'text', text: sceneBrief(c) + '\n\nWrite the program now via record_program.' }],
   });
@@ -305,7 +319,7 @@ async function review(c: Ctx, html: string, st: Stills, repair: boolean, must: s
   for (const b of [...st.four, ...(st.tall ? [st.tall] : [])]) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b.toString('base64') } });
   content.push({ type: 'text', text: `${st.errors.length ? `RUNTIME ERRORS: ${st.errors.join(' | ')}\n\n` : ''}${st.note ? `MEASURED from the rendered held frame (pixels of the drawing itself; the safe area is where nothing is hidden by the HUD or captions):\n${st.note}\n\n` : ''}${must.length ? `MUST FIX (a scene with these is sent back, and a fact-guard failure rejects the film; draw no invented ids, names, numbers or dates, list every drawn word in "text"): ${must.join(' | ')}\n\n` : ''}Its program:\n${html}\n\n${repair ? `Score it strictly, then repair EVERY problem and return the complete repaired program (and its "text") in html. You may redraw it entirely if the picture is weak, but keep the spoken line's meaning and the art direction. A repaired version must beat ${SHIP}.` : 'Score it strictly. Do not return html.'}` });
   const out = await callTool<any>({
-    model: config.creativeModel, maxTokens: repair ? 14000 : 1500, operation: 'program_review', what: 'Reviewing a scene',
+    model: config.creativeModel, maxTokens: repair ? draftTokens() : 3000, operation: 'program_review', what: 'Reviewing a scene', effort: effortFor('review'),
     system: `You are a strict senior motion-design critic looking at frames of a scene that was written as code. Judge only what you see. ${SHIP} means you would ship it; most first drafts are 5-7. Penalise generic work hard: grey boxes and arrows, a dashboard that any company could have, text that is small, clipped, overlapping or under the caption area, an empty first or last frame, motion that is not tied to the spoken words.\n${DESIGN_CRAFT}\n${PROGRAM_GUIDE}${brandBlock(c.p)}`,
     tool: REVIEW_TOOL, content,
   });
@@ -381,7 +395,16 @@ async function authorScene(c: Ctx, rig: Rig, log: Log, n = 1): Promise<{ html: s
 }
 
 /** Give every program scene its drawing: art-direct the film once, then author the scenes (a few at a time). */
+/** A program scene with no drawing would render blank. Whatever went wrong while drawing (no browser, an API error, a crash), it carries its line as a headline instead. */
+export async function settlePrograms(pid: string) {
+  await updateProject(pid, (pp) => { for (const s of pp.scenes) if (s.type === 'program' && !s.props?.html) { s.type = 'headline'; s.props = { lines: lineBreak(s.vo?.text || '') }; } });
+}
+
 export async function authorPrograms(pid: string, log: Log, only?: string[], instruction = '') {
+  try { await authorProgramsInner(pid, log, only, instruction); } finally { await settlePrograms(pid).catch(() => {}); }
+}
+
+async function authorProgramsInner(pid: string, log: Log, only?: string[], instruction = '') {
   let p = await getProject(pid);
   let todo = p.scenes.filter((s) => (only ? only.includes(s.id) && drawn(s) : needsDrawing(s)));
   if (!todo.length) return;

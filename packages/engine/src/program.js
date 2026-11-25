@@ -15,6 +15,10 @@ import { FONTS } from './styles.js';
 
 export const PROGRAM_MAX = 80000;
 
+/** Where a program may put important things: clear of the HUD above and the (up to two-line) captions below. The ONE definition: the player gives it to a
+ *  program as TC.safe, and the authoring step measures a drawing against the same numbers. H is the frame height the scene is laid out in (1350 or 1920). */
+export function programSafe(W, H) { const tall = H > 1500; return { top: tall ? 320 : 140, bottom: H - (tall ? 570 : 290), left: 60, right: W - 60 }; }
+
 /** Reduce a program's markup to what the sandbox needs. The CSP is the real wall; this removes what it would only block anyway. */
 export function sanitizeProgram(html) {
   let h = String(html ?? '').slice(0, PROGRAM_MAX);

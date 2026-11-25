@@ -14,7 +14,10 @@ import { costOf } from '@truecut/shared/models';
 import { BudgetExceeded, MissingKey, UserFacingError } from './errors';
 
 type Tool = { name: string; description: string; input_schema: any };
-export type CallToolOpts = { model: string; system: string; tool: Tool; content: any[]; maxTokens?: number; operation?: string; what?: string };
+/** How hard the model thinks (output_config.effort). Thinking is always on for the current models and cannot be switched off or given a token budget (that is a 400):
+ *  effort is the one control, and Claude Opus 5.5's default is `medium`, a level below the `high` that design and code work needs. Left unset, the API default applies. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type CallToolOpts = { model: string; system: string; tool: Tool; content: any[]; maxTokens?: number; operation?: string; what?: string; effort?: Effort };
 
 const g = globalThis as any;
 const clients: Map<string, Anthropic> = g.__tcClaude || (g.__tcClaude = new Map());
@@ -56,6 +59,9 @@ export function explainClaudeError(e: any): UserFacingError {
 
 // Models that answered "tool_choice type tool/any is not supported": ask them nicely instead.
 const autoOnly: Set<string> = g.__tcAutoTool || (g.__tcAutoTool = new Set());
+/** Models known to reject a forced tool_choice (and so start in "ask nicely" mode, instead of spending a failed request per process finding out), and models that take `effort`. */
+const noForcedTool = (m: string) => /^claude-(opus-5-5|fable-5|mythos-5|sonnet-5-5)/.test(m);
+const takesEffort = (m: string) => /^claude-(opus-(5|4-[678])|fable-5|mythos-5|sonnet-(5|4-6)|haiku-5)/.test(m);
 const forcedUnsupported = (e: any) => e?.status === 400 && /tool_choice/i.test(String(e?.error?.error?.message || e?.message || ''));
 
 /** A JSON object in a text answer, for a model that wrote the result instead of calling the tool. */
@@ -76,14 +82,15 @@ export async function callTool<T>(opts: CallToolOpts): Promise<T> {
   let grewOnce = false; let nudged = false;
   for (let attempt = 0; attempt < 4; attempt++) {
     const t0 = Date.now();
-    const auto = autoOnly.has(opts.model);
+    const auto = autoOnly.has(opts.model) || noForcedTool(opts.model);
     try {
       const msg = await client(key).messages.create({
         model: opts.model, max_tokens: maxTokens,
         system: auto ? `${opts.system}\n\nGive your answer only by calling the \`${opts.tool.name}\` tool, once, with the complete result. Do not answer in plain text.` : opts.system,
         tools: [opts.tool as any], tool_choice: (auto ? { type: 'auto' } : { type: 'tool', name: opts.tool.name }) as any,
+        ...(opts.effort && takesEffort(opts.model) ? { output_config: { effort: opts.effort } } : {}),
         messages: [{ role: 'user', content: opts.content }],
-      });
+      } as any);
       const u: any = msg.usage || {};
       const usage = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0 };
       const truncated = msg.stop_reason === 'max_tokens';

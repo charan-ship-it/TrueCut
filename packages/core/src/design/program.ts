@@ -13,6 +13,7 @@ import { ROOT, config } from '@truecut/config';
 import { getProject, updateProject } from '@truecut/db';
 import { projectPath } from '@truecut/storage';
 import { toComposition } from '@truecut/shared/compose';
+import { checkScenes } from '@truecut/shared/facts';
 import type { Project, Scene } from '@truecut/shared/types';
 import { sanitizeProgram, programText } from '@truecut/engine/program.js';
 import { launchBrowser } from '../render/browser';
@@ -50,7 +51,10 @@ CRAFT FOR PROGRAMS (in addition to the craft guide)
 - Use the project's real assets (logo, screenshots, people, product shots) when they carry the idea: crop them, mask them, frame them, move a camera across them. Never invent a UI, a logo, a person or a number: text and numbers on screen come from the approved facts only, and every word you draw must also be listed in the "text" field you return.
 - Motion has a personality (from the art direction), one signature easing for most things, layered motion (primary, secondary, ambient), anticipation and settle on important moves. Never linear for spatial motion. Hold, then release.
 - Do not put a wordmark, title or logo inside a dark window, terminal or app-frame box unless the art direction calls for one: it reads as a placeholder. Identity (a name, a logo, a face) is shown by itself, large, in the brand's own type and colours.
-- Layout traps that broke earlier drafts: an inline <svg> inside a flex or inline-flex row collapses to nothing unless it has explicit width and height attributes AND style flex:none (check marks, icons and arrows landed on top of the text); position:absolute children need a positioned parent and explicit top/left; a text box with no width wraps unpredictably, so set widths; centre the whole composition on TC.CC so the first frame is not lopsided; keep ONE accent-coloured focal element per scene.
+- Pictures: show one of YOUR ASSETS with <img data-asset="logo" style="width:200px"> (the name from the assets list), or draw it into a canvas with TC.img('logo'). NEVER an https URL or a file path in src: the sandbox blocks it and the frame shows a broken-image icon.
+- NO INVENTED DATA, including in mock UI. Do not write any identifier, ticket or issue ID, order number, username, person or company name, date, price, count or percentage that is not in the approved facts. A mock row or card uses words from the facts or the product's own vocabulary, and bars, dots and lines stand in for everything else. Do not write numbers into a mock UI at all unless a fact gives them. An invented "ABC-1234" costs the film a rewrite.
+- Composition: build the scene as ONE group centred on TC.CC (±120px vertically) and across the frame; the group fills at least 60% of the safe width and no third of the safe area is left empty (a scene pinned to the top-left or the top half is a failure). Give things real size: cards 600px+ wide, hero type 100px+.
+- Icons: an inline <svg> in a row needs width and height attributes (the player gives one a default if you forget, but set them) and sits beside its label with gap, never absolute inside a tag. A top-level <svg> (a direct child of the page) fills the frame.
 - Performance: seek runs once per frame at 30fps for up to ~7s: keep it light (no per-frame allocation storms; under ~2,000 canvas draw calls per frame).
 `;
 
@@ -163,12 +167,17 @@ async function stillsOf(rig: Rig, p: Project, scene: Scene, html: string): Promi
   }
 }
 
+/** What the fact guard would say about this drawing, before a person or the critic sees it: invented ids, names and numbers cost a rewrite pass later, so they are repaired together with the design problems. */
+const guardIssues = (p: Project, scene: Scene, html: string, text: string[]): string[] => {
+  try { return checkScenes({ ...p, scenes: [{ ...scene, props: { ...scene.props, html, text } }] } as Project).filter((i) => i.level === 'error').map((i) => i.message); } catch { return []; }
+};
+
 const RUBRIC = ['focus', 'legibility', 'motion', 'story', 'brand', 'craft'] as const;
 const REVIEW_TOOL = {
   name: 'record_program_review', description: 'Score the scene from its rendered frames, list problems, and give the repaired program.',
   input_schema: { type: 'object', required: ['scores', 'problems'], properties: {
     scores: { type: 'object', required: [...RUBRIC], properties: Object.fromEntries(RUBRIC.map((k) => [k, { type: 'number', description: {
-      focus: 'one clear focal point and hierarchy at every frame', legibility: 'type size and contrast; nothing clipped, overlapping, off-frame or under the caption/HUD zones; the final frame is readable',
+      focus: 'one clear focal point and hierarchy at every frame, composed as one group centred on the frame and filling it; 5 or less if the content is pinned to a corner or a third or more of the frame is empty', legibility: 'type size and contrast; nothing clipped, overlapping, off-frame or under the caption/HUD zones; the final frame is readable',
       motion: 'builds in the order spoken, beats land on the words, lands by ~70% and then holds; not empty at the start or end', story: 'the final frame shows the idea of the spoken line with the sound off',
       brand: 'could ONLY be this company: its own world, assets, palette and type, following the art direction; 5 or less if the same frames would work for any other company or look like generic boxes/arrows/dashboards',
       craft: 'polish: spacing, alignment, easing, layering, shadows, detail; looks hand-authored, not auto-generated' }[k] as string }])) },
@@ -205,12 +214,12 @@ async function draft(c: Ctx): Promise<{ html: string; text: string[] }> {
   return { html: sanitizeProgram(String(out.html || '')), text: Array.isArray(out.text) ? out.text.map(String) : [] };
 }
 
-async function review(c: Ctx, html: string, st: Stills, repair: boolean) {
+async function review(c: Ctx, html: string, st: Stills, repair: boolean, guard: string[] = []) {
   const blank = st.four.length < 4 || st.four.every((b) => b.length < 2500);
   if (blank) return { score: 0, problems: ['the scene did not render anything' + (st.errors.length ? `: ${st.errors.join(' | ')}` : '')], html: undefined as string | undefined, text: [] as string[], scores: {} as any };
   const content: any[] = [{ type: 'text', text: `${sceneBrief(c)}\n\nFRAMES of the scene rendered in the real player, at 4%, 32%, 62% and 97% of its length in 4:5 (the last is the held end frame)${st.tall ? ', then the held end frame in 9:16 (taller; the layout must still work)' : ''}:` }];
   for (const b of [...st.four, ...(st.tall ? [st.tall] : [])]) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b.toString('base64') } });
-  content.push({ type: 'text', text: `${st.errors.length ? `RUNTIME ERRORS: ${st.errors.join(' | ')}\n\n` : ''}Its program:\n${html}\n\n${repair ? `Score it strictly, then repair EVERY problem and return the complete repaired program (and its "text") in html. You may redraw it entirely if the picture is weak, but keep the spoken line's meaning and the art direction. A repaired version must beat ${SHIP}.` : 'Score it strictly. Do not return html.'}` });
+  content.push({ type: 'text', text: `${st.errors.length ? `RUNTIME ERRORS: ${st.errors.join(' | ')}\n\n` : ''}${guard.length ? `FACT GUARD (the film is rejected unless the repair removes these; draw no invented ids, names, numbers or dates, and list every drawn word in "text"): ${guard.join(' | ')}\n\n` : ''}Its program:\n${html}\n\n${repair ? `Score it strictly, then repair EVERY problem and return the complete repaired program (and its "text") in html. You may redraw it entirely if the picture is weak, but keep the spoken line's meaning and the art direction. A repaired version must beat ${SHIP}.` : 'Score it strictly. Do not return html.'}` });
   const out = await callTool<any>({
     model: config.creativeModel, maxTokens: repair ? 14000 : 1500, operation: 'program_review', what: 'Reviewing a scene',
     system: `You are a strict senior motion-design critic looking at frames of a scene that was written as code. Judge only what you see. ${SHIP} means you would ship it; most first drafts are 5-7. Penalise generic work hard: grey boxes and arrows, a dashboard that any company could have, text that is small, clipped, overlapping or under the caption area, an empty first or last frame, motion that is not tied to the spoken words.\n${DESIGN_CRAFT}\n${PROGRAM_GUIDE}${brandBlock(c.p)}`,
@@ -223,19 +232,23 @@ async function review(c: Ctx, html: string, st: Stills, repair: boolean) {
  *  Cost per scene: draft, review+repair, then a score-only check of the repair (and nothing more if the draft already scores STOP). */
 async function authorScene(c: Ctx, rig: Rig, log: Log): Promise<{ html: string; text: string[]; score: number } | null> {
   const t0 = Date.now();
-  let best: { html: string; text: string[]; score: number } | null = null;
+  type Cand = { html: string; text: string[]; score: number; clean: boolean };
+  let best: Cand | null = null;
   let cur = await timed('program', 'draft', { id: c.scene.id }, () => draft(c));
   if (!cur.html) return null;
   for (let round = 0; round < 2; round++) {
+    const guard = guardIssues(c.p, c.scene, cur.html, cur.text);
     const st = await timed('program', 'stills', { id: c.scene.id, round }, () => stillsOf(rig, c.p, c.scene, cur.html));
-    const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round === 0));
-    if (!best || rv.score > best.score) best = { html: cur.html, text: cur.text, score: rv.score };
-    slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
-    if (rv.score >= STOP || round === 1 || !rv.html) break;
-    log(`Redrawing a scene after review (${rv.score.toFixed(1)}): ${rv.problems.slice(0, 2).join('; ')}`);
+    const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round === 0 || guard.length > 0, guard));
+    const cand: Cand = { html: cur.html, text: cur.text, score: rv.score, clean: guard.length === 0 };
+    // a version the fact guard would accept beats one it would reject, whatever the critic thinks of the pictures; then the higher score
+    if (!best || (cand.clean && !best.clean) || (cand.clean === best.clean && cand.score > best.score)) best = cand;
+    slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), guard: guard.length, scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
+    if ((rv.score >= STOP && guard.length === 0) || round === 1 || !rv.html) break;
+    log(`Redrawing a scene after review (${rv.score.toFixed(1)}${guard.length ? ', fact guard' : ''}): ${[...guard, ...rv.problems].slice(0, 2).join('; ')}`);
     cur = { html: rv.html, text: rv.text.length ? rv.text : cur.text };
   }
-  return best && best.score > 0 ? best : null;
+  return best && best.score > 0 ? { html: best.html, text: best.text, score: best.score } : null;
 }
 
 /** Give every program scene its drawing: art-direct the film once, then author the scenes (a few at a time). */

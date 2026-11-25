@@ -862,7 +862,7 @@ export const SCENES = {
       }
       const assets = {};
       for (const [name, id] of Object.entries(p.assets || {})) { try { assets[name] = await toData(assetUrl(id)); } catch { /* an unreadable asset is simply absent */ } }
-      const P = { W, H, CC, dur: sc.dur + info.off, seed: (seed + info.index * 977) >>> 0, words, assets, safe: { top: (TALL ? ST + 70 : 140), bottom: H - (TALL ? 540 : 260), left: 60, right: W - 60 }, fonts: programFonts(S).flatMap(({ fam, files }) => files.map(([w]) => `${w} 20px "${fam}"`)) };
+      const P = { W, H, CC, ids: Object.fromEntries(Object.entries(p.assets || {}).map(([n, id]) => [id, n])), dur: sc.dur + info.off, seed: (seed + info.index * 977) >>> 0, words, assets, safe: { top: (TALL ? ST + 70 : 140), bottom: H - (TALL ? 540 : 260), left: 60, right: W - 60 }, fonts: programFonts(S).flatMap(({ fam, files }) => files.map(([w]) => `${w} 20px "${fam}"`)) };
       fr.srcdoc = programDoc(p.html || '', P, { accent: S.palette.accent, accent2: S.palette.accent2, ink: S.palette.ink, muted: S.palette.muted, bg: S.palette.bg, bg2: S.palette.bg2, card: S.palette.card, line: S.palette.line, accentInk: S.accentInk, fonts: S.fonts }, fontData);
       await ready.p;
     })();

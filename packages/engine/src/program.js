@@ -67,12 +67,27 @@ function harness(P) {
     /** scene-local second a spoken word starts (by index, or by the first word that starts with the text); null if unknown */
     at: (w) => { const f = typeof w === 'number' ? P.words[w] : P.words.find((x) => String(x.w).toLowerCase().replace(/[^a-z0-9]/g, '').startsWith(String(w).toLowerCase())); return f ? f.s : null; },
   };
+  // Two things authors keep getting wrong, repaired here so a frame is never broken by them:
+  //  - an inline <svg> with no width/height inside a flex row collapses to nothing (icons landed on top of the text): size it from its viewBox
+  //  - an <img> given a URL is blocked by the sandbox: <img data-asset="logo"> binds to the project's own asset by name (or by visual id)
+  const bindAssets = () => document.querySelectorAll('img[data-asset]').forEach((im) => {
+    const k = im.getAttribute('data-asset'); const u = P.assets[k] || (P.ids && P.assets[P.ids[k]]);
+    if (u && im.getAttribute('src') !== u) im.setAttribute('src', u);
+  });
+  const healSvgs = () => document.querySelectorAll('svg').forEach((sv) => {
+    if (sv.__tcSeen || !sv.getClientRects().length) return;
+    const cs = getComputedStyle(sv); const r = sv.getBoundingClientRect();
+    if (cs.position === 'absolute' || cs.position === 'fixed' || (r.width >= 2 && r.height >= 2)) { sv.__tcSeen = 1; return; }
+    const vb = sv.viewBox && sv.viewBox.baseVal; const w = vb && vb.width ? Math.min(Math.max(vb.width, 14), 56) : 20; const h = vb && vb.width ? w * (vb.height / vb.width) : w;
+    sv.setAttribute('width', String(w)); sv.setAttribute('height', String(h)); sv.style.flex = 'none'; sv.__tcSeen = 1;
+  });
   const drive = (t, d) => {
     frozen = t * 1000; window.TC.t = t;
     const setAnims = () => document.getAnimations().forEach((a) => { try { a.pause(); a.currentTime = t * 1000; } catch (e) { /* finished or detached */ } });
     setAnims();
     if (typeof window.seek === 'function') window.seek(t, d);
     setAnims(); // animations the program created inside seek
+    bindAssets(); healSvgs();
   };
   window.addEventListener('message', (ev) => {
     const m = ev.data; if (ev.source !== parent || !m || m.tc !== 'seek') return;
@@ -81,7 +96,7 @@ function harness(P) {
   });
   window.__tcErrors = errors;
   const fontsReady = Promise.all((P.fonts || []).map((f) => document.fonts.load(f).catch(() => {}))).then(() => document.fonts.ready);
-  const go = () => fontsReady.then(() => Promise.all([...pendingImgs, ...[...document.images].map((i) => (i.decode ? i.decode().catch(() => {}) : null))])).then(() => { try { drive(0, P.dur); } catch (e) { /* first frame is drawn on the first seek */ } say({ k: 'ready', hasSeek: typeof window.seek === 'function' }); });
+  const go = () => fontsReady.then(() => { bindAssets(); return Promise.all([...pendingImgs, ...[...document.images].map((i) => (i.decode ? i.decode().catch(() => {}) : null))]); }).then(() => { try { drive(0, P.dur); } catch (e) { /* first frame is drawn on the first seek */ } say({ k: 'ready', hasSeek: typeof window.seek === 'function' }); });
   if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
 }
 
@@ -98,7 +113,10 @@ export function programDoc(html, P, theme, fontData) {
 <style>${fontFaces(fontData)}
 html,body{margin:0;padding:0;width:${P.W}px;height:${P.H}px;overflow:hidden;background:transparent}
 body{${vars}color:var(--cr);font-family:var(--fb);-webkit-font-smoothing:antialiased}
-svg{position:absolute;left:0;top:0}</style>
+/* a drawing that is a direct child of the page fills the frame; an icon inside a tag or row flows with its text (it used to be absolutely positioned too, which put every icon on top of its label) */
+body>svg{position:absolute;left:0;top:0}
+body>svg:not([width]){width:100%}body>svg:not([height]){height:100%}
+svg{flex:none}</style>
 <script>(${harness.toString()})(${data})</script></head><body>${body}</body></html>`;
 }
 

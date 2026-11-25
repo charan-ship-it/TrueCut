@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { sanitizeProgram, programDoc, programText } from '@truecut/engine/program.js';
 import { checkScenes } from '@truecut/shared/facts';
 import { normalizeScene } from '../src/ads/ai';
+import { better, isKeyScene, LENSES, CANDIDATES } from '../src/design/program';
 
 const theme = { accent: '#B4532A', accent2: '#2B1D14', ink: '#2B1D14', muted: '#7A6652', bg: '#F1E6D6', bg2: '#E6D5BD', card: '#FBF4E8', line: '#D9C7AC', accentInk: '#fff', fonts: { display: 'Fraunces', body: 'DM Sans', mono: 'IBM Plex Mono' } };
 const P = { W: 1080, H: 1350, CC: 612, dur: 4, seed: 1, words: [], assets: {}, safe: { top: 140, bottom: 1090, left: 60, right: 1020 }, fonts: [] };
@@ -49,5 +50,19 @@ describe('scene programs', () => {
     expect(checkScenes(ok).filter((i: any) => i.level === 'error')).toEqual([]);
     const bad = { ...base, scenes: [{ id: 's', type: 'end', props: { html, text: ['Saves 73%'], shift: { '4x5': 188 } }, facts: [] }] };
     expect(checkScenes(bad).some((i: any) => i.level === 'error' && /73/.test(i.message))).toBe(true);
+  });
+
+  it('picks between candidates: a version the fact guard accepts beats a higher-scoring one it rejects, then the higher score', () => {
+    expect(better({ score: 5, clean: true }, { score: 8, clean: false })).toBe(true);
+    expect(better({ score: 8, clean: false }, { score: 5, clean: true })).toBe(false);
+    expect(better({ score: 7, clean: true }, { score: 6, clean: true })).toBe(true);
+    expect(better({ score: 6, clean: true }, { score: 7, clean: true })).toBe(false);
+    expect(better({ score: 1, clean: false }, null)).toBe(true);
+  });
+  it('gives candidates to the hook, the reveal and the end card only, each under a different direction', () => {
+    const p: any = { scenes: [{ id: 'a', type: 'program' }, { id: 'b', type: 'reveal' }, { id: 'c', type: 'program' }, { id: 'd', type: 'stat' }, { id: 'e', type: 'end' }] };
+    expect(p.scenes.map((s: any) => isKeyScene(p, s))).toEqual([true, true, false, false, true]);
+    expect(new Set(LENSES).size).toBe(LENSES.length);
+    expect(LENSES.length).toBeGreaterThanOrEqual(CANDIDATES);
   });
 });

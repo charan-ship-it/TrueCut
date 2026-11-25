@@ -312,29 +312,72 @@ async function review(c: Ctx, html: string, st: Stills, repair: boolean, must: s
   return { score: total(out?.scores), problems: (out?.problems || []) as string[], html: typeof out?.html === 'string' && out.html.length > 40 ? sanitizeProgram(out.html) : undefined, text: Array.isArray(out?.text) ? out.text.map(String) : [], scores: out?.scores || {} };
 }
 
-/** Draft a scene, look at it rendered, repair it once, check the repair, keep the best. Returns null when nothing usable could be made.
- *  Cost per scene: draft, review+repair, then a score-only check of the repair (and nothing more if the draft already scores STOP). */
-async function authorScene(c: Ctx, rig: Rig, log: Log): Promise<{ html: string; text: string[]; score: number; shift: Record<string, number> } | null> {
+// ───────────────────────── candidates ─────────────────────────
+/** How many independent drafts the scenes that matter most get (the hook, the reveal and the end card). 1 turns candidates off. */
+export const CANDIDATES = Math.max(1, Math.min(4, Number(process.env.TRUECUT_CANDIDATES ?? 3) || 1));
+/** Each candidate is written under a different creative direction, so the choice is between genuinely different ideas, not three rewrites of one. */
+export const LENSES = [
+  'DIRECTION FOR THIS DRAFT, metaphor-led: express the idea as ONE concrete visual metaphor from this company\'s own world (an object, a place, a transformation), not a UI and not a diagram. It must be obvious within two seconds with the sound off.',
+  'DIRECTION FOR THIS DRAFT, product-led: build it from the real product (its real screens, logo, people and vocabulary from YOUR ASSETS) shown large and cinematic: crop, zoom, mask and move a camera across it. The real thing is the hero.',
+  'DIRECTION FOR THIS DRAFT, type-led: the words are the hero. One bold typographic device (type set on the spoken words, a phrase or number that transforms) plus a single graphic element, at maximum scale with minimum clutter.',
+  'DIRECTION FOR THIS DRAFT, motion-led: one continuous camera move or transformation carries the whole scene (a zoom through, a morph, a build-up that resolves), with the fewest possible elements.',
+];
+
+type Cand = { html: string; text: string[]; score: number; clean: boolean; shift: Record<string, number> };
+/** Which of two versions is better: one the fact guard accepts beats one it rejects, whatever the critic thinks of the pictures; then the higher score. */
+export const better = (a: Pick<Cand, 'score' | 'clean'>, b: Pick<Cand, 'score' | 'clean'> | null) => !b || (a.clean && !b.clean) || (a.clean === b.clean && a.score > b.score);
+
+/** The scenes that get candidates: the hook (the first drawn program scene), the reveal and the end card. */
+export const isKeyScene = (p: Project, s: Scene) => s.type === 'reveal' || s.type === 'end' || p.scenes.find((x) => x.type === 'program')?.id === s.id;
+
+/** Draft a scene, look at it rendered, repair it once, check the repair, keep the best. With n > 1 it first writes n drafts under different directions,
+ *  scores them all (score only: cheap), and continues with the best one. Returns null when nothing usable could be made.
+ *  Cost per scene: n drafts + n score-only reviews, then review+repair of the winner and a score-only check of the repair. */
+async function authorScene(c: Ctx, rig: Rig, log: Log, n = 1): Promise<{ html: string; text: string[]; score: number; shift: Record<string, number> } | null> {
   const t0 = Date.now();
-  type Cand = { html: string; text: string[]; score: number; clean: boolean; shift: Record<string, number> };
   let best: Cand | null = null;
-  let cur = await timed('program', 'draft', { id: c.scene.id }, () => draft(c));
-  if (!cur.html) return null;
-  for (let round = 0; round < 2; round++) {
-    const facts = guardIssues(c.p, c.scene, cur.html, cur.text).map((m) => `FACT GUARD: ${m}`);
-    const st = await timed('program', 'stills', { id: c.scene.id, round }, () => framed(rig, c.p, c.scene, cur.html));
-    const must = [...facts, ...st.issues];
-    const rv = await timed('program', 'review', { id: c.scene.id, round }, () => review(c, cur.html, st, round === 0 || must.length > 0, must));
-    // a badly composed scene counts a point less when versions are compared (a fact-guard failure still outranks everything)
-    const cand: Cand = { html: cur.html, text: cur.text, score: rv.score - (st.issues.length ? 1 : 0), clean: facts.length === 0, shift: st.shift };
-    // a version the fact guard would accept beats one it would reject, whatever the critic thinks of the pictures; then the higher score
-    if (!best || (cand.clean && !best.clean) || (cand.clean === best.clean && cand.score > best.score)) best = cand;
-    slog('program', 'scored', { id: c.scene.id, round, score: +rv.score.toFixed(1), guard: facts.length, compo: st.issues.length, shift: st.shift, measured: st.note.split('\n')[0], scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
-    if ((rv.score >= STOP && must.length === 0) || round === 1 || !rv.html) break;
-    log(`Redrawing a scene after review (${rv.score.toFixed(1)}${must.length ? ', measured' : ''}): ${[...must, ...rv.problems].slice(0, 2).join('; ')}`);
-    cur = { html: rv.html, text: rv.text.length ? rv.text : cur.text };
+  const consider = (cand: Cand) => { if (better(cand, best)) best = cand; };
+  const look = async (d: { html: string; text: string[] }, round: string) => {
+    const facts = guardIssues(c.p, c.scene, d.html, d.text).map((m) => `FACT GUARD: ${m}`);
+    const st = await timed('program', 'stills', { id: c.scene.id, round }, () => framed(rig, c.p, c.scene, d.html));
+    return { facts, st, must: [...facts, ...st.issues] };
+  };
+  // a badly composed scene counts a point less when versions are compared
+  const candOf = (d: { html: string; text: string[] }, l: { facts: string[]; st: Stills & { shift: Record<string, number> } }, score: number): Cand => ({ html: d.html, text: d.text, score: score - (l.st.issues.length ? 1 : 0), clean: l.facts.length === 0, shift: l.st.shift });
+
+  let cur: { html: string; text: string[] } | null = null; let first: Awaited<ReturnType<typeof look>> | null = null;
+  if (n > 1) {
+    const drafts = (await Promise.all(LENSES.slice(0, n).map((lens, i) => timed('program', 'draft', { id: c.scene.id, lens: i }, () => draft({ ...c, extra: [c.extra, lens].filter(Boolean).join('\n\n') })).catch((e: any) => { slog('program', 'draft.failed', { id: c.scene.id, lens: i, error: e?.message || String(e) }); return null; })))).filter((d): d is { html: string; text: string[] } => !!d && !!d.html);
+    if (!drafts.length) return null;
+    const scored = (await Promise.all(drafts.map(async (d, i) => {
+      try { const l = await look(d, `cand${i}`); const rv = await timed('program', 'review', { id: c.scene.id, round: `cand${i}` }, () => review(c, d.html, l.st, false, l.must)); return { d, l, rv, cand: candOf(d, l, rv.score) }; } catch (e: any) { slog('program', 'candidate.failed', { id: c.scene.id, error: e?.message || String(e) }); return null; }
+    }))).filter((x): x is NonNullable<typeof x> => !!x);
+    if (!scored.length) return null;
+    scored.sort((a, b) => (better(a.cand, b.cand) ? -1 : 1));
+    slog('program', 'candidates', { id: c.scene.id, scores: scored.map((x) => +x.rv.score.toFixed(1)), picked: LENSES.findIndex((_, i) => drafts[i] === scored[0].d), ms: Date.now() - t0 });
+    log(`Chose the best of ${scored.length} drafts (${scored.map((x) => x.rv.score.toFixed(1)).join(' / ')})`);
+    cur = scored[0].d; first = scored[0].l; consider(scored[0].cand);
+    if (scored[0].rv.score >= STOP && first.must.length === 0) return { html: cur.html, text: cur.text, score: scored[0].cand.score, shift: scored[0].cand.shift };
+  } else {
+    cur = await timed('program', 'draft', { id: c.scene.id }, () => draft(c));
+    if (!cur.html) return null;
   }
-  return best && best.score > -1 ? { html: best.html, text: best.text, score: best.score, shift: best.shift } : null;
+
+  // review the version we are continuing with (and ask for a repair), then check the repair with a score-only review
+  const l = first || await look(cur!, 'first');
+  const rv = await timed('program', 'review', { id: c.scene.id, round: 'first' }, () => review(c, cur!.html, l.st, true, l.must));
+  consider(candOf(cur!, l, rv.score));
+  slog('program', 'scored', { id: c.scene.id, round: 'first', score: +rv.score.toFixed(1), guard: l.facts.length, compo: l.st.issues.length, shift: l.st.shift, measured: l.st.note.split('\n')[0], scores: rv.scores, problems: rv.problems.slice(0, 4), ms: Date.now() - t0 });
+  if (!((rv.score >= STOP && l.must.length === 0) || !rv.html)) {
+    log(`Redrawing a scene after review (${rv.score.toFixed(1)}${l.must.length ? ', measured' : ''}): ${[...l.must, ...rv.problems].slice(0, 2).join('; ')}`);
+    const fixed = { html: rv.html!, text: rv.text.length ? rv.text : cur!.text };
+    const l2 = await look(fixed, 'repair');
+    const rv2 = await timed('program', 'review', { id: c.scene.id, round: 'repair' }, () => review(c, fixed.html, l2.st, false, l2.must));
+    consider(candOf(fixed, l2, rv2.score));
+    slog('program', 'scored', { id: c.scene.id, round: 'repair', score: +rv2.score.toFixed(1), guard: l2.facts.length, compo: l2.st.issues.length, shift: l2.st.shift, measured: l2.st.note.split('\n')[0], ms: Date.now() - t0 });
+  }
+  const b = best as Cand | null;
+  return b && b.score > -1 ? { html: b.html, text: b.text, score: b.score, shift: b.shift } : null;
 }
 
 /** Give every program scene its drawing: art-direct the film once, then author the scenes (a few at a time). */
@@ -366,7 +409,7 @@ export async function authorPrograms(pid: string, log: Log, only?: string[], ins
       const assets = assetsFor(s, entry);
       log(`Drawing scene ${i + 1}: “${(s.vo?.text || '').slice(0, 48)}”`, 88 + (8 * done) / todo.length);
       let got: Awaited<ReturnType<typeof authorScene>> = null;
-      try { got = await authorScene({ p, scene: s, concept: concept!, entry, prev: p.scenes[i - 1], next: p.scenes[i + 1], assets, extra: instruction ? `THE PERSON ASKS: ${instruction}\nTheir current program (change what they ask, keep what works, and keep it a complete program):\n${String(s.props?.html || '').slice(0, 30000)}` : '' }, rig, log); } catch (e: any) { slog('program', 'author.failed', { id: s.id, error: e?.message || String(e) }); log('A scene could not be drawn: ' + (e?.message || e)); }
+      try { got = await authorScene({ p, scene: s, concept: concept!, entry, prev: p.scenes[i - 1], next: p.scenes[i + 1], assets, extra: instruction ? `THE PERSON ASKS: ${instruction}\nTheir current program (change what they ask, keep what works, and keep it a complete program):\n${String(s.props?.html || '').slice(0, 30000)}` : '' }, rig, log, !instruction && isKeyScene(p, s) ? CANDIDATES : 1 /* a requested change is one targeted redraw, not a contest */); } catch (e: any) { slog('program', 'author.failed', { id: s.id, error: e?.message || String(e) }); log('A scene could not be drawn: ' + (e?.message || e)); }
       done++;
       await updateProject(pid, (pp) => {
         const sc = pp.scenes.find((x) => x.id === s.id); if (!sc) return;

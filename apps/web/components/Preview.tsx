@@ -28,11 +28,11 @@ export default function Preview({ p, lay, bindSeek }: { p: Project; lay: any; bi
     };
     window.addEventListener('message', on); return () => window.removeEventListener('message', on);
   }); // eslint-disable-line
-  useEffect(() => { if (!p.scenes.length) return; const h = setTimeout(() => post({ type: 'nm:comp', comp }), 250); return () => clearTimeout(h); }, [comp]); // eslint-disable-line
+  useEffect(() => { if (!p.scenes.length && !p.film?.html) return; const h = setTimeout(() => post({ type: "nm:comp", comp }), 250); return () => clearTimeout(h); }, [comp]); // eslint-disable-line
   useEffect(() => { post({ type: 'nm:audio', url: audio }); }, [audio, ready]); // eslint-disable-line
   useEffect(() => { bindSeek((x: number) => { setT(x); post({ type: 'nm:seek', t: x }); }); }); // eslint-disable-line
 
-  if (!p.scenes.length) return <div className="preview" style={{ aspectRatio: '4/5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div className="muted small" style={{ padding: 30, textAlign: 'center' }}>The live preview appears here once there is a storyboard.</div></div>;
+  if (!p.scenes.length && !p.film?.html) return <div className="preview" style={{ aspectRatio: '4/5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div className="muted small" style={{ padding: 30, textAlign: 'center' }}>The live preview appears here once there is a storyboard.</div></div>;
   const [w, h] = DIMS[fmt];
   const fmtT = (x: number) => `${Math.floor(x / 60)}:${(x % 60).toFixed(1).padStart(4, '0')}`;
   return (

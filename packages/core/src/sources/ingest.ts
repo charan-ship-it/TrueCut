@@ -73,6 +73,22 @@ const EXTRACT_JS = `(() => {
 type Extracted = { title: string; description: string; siteName: string; themeColor: string; ogImage: string; logos: string[]; svgLogo: string; brandColor: string; look: Record<string, string>; heads: string[]; text: string; links: { href: string; text: string }[]; height: number };
 async function extract(page: Page): Promise<Extracted> { return page.evaluate(EXTRACT_JS) as Promise<Extracted>; }
 
+/** An SVG logo drawn to a transparent PNG, 1000px wide, with its scripts and event handlers removed first. */
+async function svgToPng(ctx: any, svg: string): Promise<Buffer | null> {
+  const clean = svg.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '').replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>/gi, '');
+  const vb = clean.match(/viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+  const wAttr = Number(clean.match(/<svg[^>]*\swidth\s*=\s*["']?([\d.]+)/i)?.[1]), hAttr = Number(clean.match(/<svg[^>]*\sheight\s*=\s*["']?([\d.]+)/i)?.[1]);
+  const vw = vb ? +vb[1] : wAttr, vh = vb ? +vb[2] : hAttr; if (!(vw > 0 && vh > 0)) return null;
+  const w = 1000, h = Math.max(8, Math.round((w * vh) / vw));
+  const page = await ctx.newPage();
+  try {
+    await page.route('**/*', (r: any) => r.abort()); // an SVG must not load anything
+    await page.setViewportSize({ width: w, height: Math.min(h, 4000) });
+    await page.setContent(`<html><head><style>html,body{margin:0;background:transparent}svg{width:${w}px;height:${h}px;display:block}</style></head><body>${clean}</body></html>`);
+    return await page.screenshot({ type: 'png', omitBackground: true, clip: { x: 0, y: 0, width: w, height: Math.min(h, 4000) } });
+  } catch { return null; } finally { await page.close().catch(() => {}); }
+}
+
 export async function ingestUrl(pid: string, sid: string, url: string, log: Log, maxPages = 4) {
   const browser = await launchBrowser();
   const visuals: Visual[] = [];
@@ -100,8 +116,14 @@ export async function ingestUrl(pid: string, sid: string, url: string, log: Log,
         for (const [i, src] of [...ex.logos.map((l) => [l, 'logo']), ...(ex.ogImage ? [[ex.ogImage, 'image']] : [])].entries()) {
           try {
             const r = await page.request.get(src[0] as string, { timeout: 15000 }); if (!r.ok()) continue;
-            const ct = r.headers()['content-type'] || ''; if (ct.includes('svg')) continue;
-            const id = 'v' + newId().slice(0, 7); const raw = projectPath(pid, `assets/${id}.src`); fs.writeFileSync(raw, await r.body());
+            const ct = r.headers()['content-type'] || '';
+            const id = 'v' + newId().slice(0, 7); const raw = projectPath(pid, `assets/${id}.src`);
+            if (ct.includes('svg') || /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg\b/i.test((await r.body()).subarray(0, 600).toString())) {
+              // many brands ship their logo as SVG: draw it (no scripts) at 1000px wide on a transparent page and keep the PNG
+              if (src[1] !== 'logo') continue;
+              const png = await svgToPng(ctx, (await r.body()).toString()); if (!png) continue;
+              fs.writeFileSync(raw, png);
+            } else fs.writeFileSync(raw, await r.body());
             const file = `assets/${id}.png`; const { w, h } = sizeOf(raw); if (w < 32) { fs.rmSync(raw); continue; }
             fs.renameSync(raw, projectPath(pid, file));
             visuals.push({ id, file, w, h, origin: src[0] as string, sourceId: sid, kind: src[1] === 'logo' ? 'logo' : 'image', use: true } as Visual);

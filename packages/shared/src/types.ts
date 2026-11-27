@@ -195,6 +195,9 @@ export const Project = z.object({
   favorite: z.boolean().default(false),
   agentBusy: z.boolean().default(false),
   agentSince: z.string().optional(),     // when the current turn was claimed (guards double submits)
-  blockedAction: z.any().optional(),     // the step Nick stopped at for want of a Claude key; run again once a key is there
+  blockedAction: z.any().optional(),
+  // The film: the whole video as ONE composition Claude wrote, revised by looking at its own frames (see core/film). When it is there it is the video;
+  // scenes are not used. { html, format, total, fonts, assets {name: visualId}, scenes [{name,start,end}], lines [{text,say,start,end,words,file}], music, research [{url,text}], journal [] }
+  film: z.any().optional(),     // the step Nick stopped at for want of a Claude key; run again once a key is there
 });
 export type Project = z.infer<typeof Project>;

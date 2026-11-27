@@ -12,6 +12,7 @@ import { projectPath } from '@truecut/storage';
 import { addSource, ingestPath, ingestText, ingestUrl, ingestStoredUpload, pathsAllowed, PATHS_OFF } from '../sources/ingest';
 import { analyze, storyboard, reviseScene, callTool } from '../ads/ai';
 import { voiceAll } from '../audio/voice';
+import { makeFilm, filmEnabled, revoiceFilm } from '../film/film';
 import { buildAudio } from '../audio/soundtrack';
 import { renderProject } from '../render/render';
 import { castVoices } from '../ads/cast';
@@ -99,6 +100,8 @@ defineHandler<{ action: Action }>('nick', async ({ action }, { job }) => {
   const pid = job.projectId!;
   try { await turn(pid, action, job.id); }
   catch (e: any) {
+    // a card this turn left running would spin forever: close it, with the step that failed marked
+    await updateProject(pid, (pp) => { for (const m of pp.chat) if (m.jobId === job.id) for (const c of m.cards as any[]) if (c.kind === 'progress' && !c.done) { const s = c.steps[c.steps.length - 1]; if (s && s.state === 'run') { s.state = 'err'; s.detail = String(e?.message || e).slice(0, 160); } c.done = true; } }).catch(() => {});
     if (e instanceof MissingKey) { // stopped for want of a key: say which, and carry on from here once it is added
       await updateProject(pid, (pp) => { pp.blockedAction = pp.blockedAction || action; });
       await post(pid, { role: 'nick', text: `${e.message} I've stopped here rather than fill it in with a template. Tell me to carry on once it's added and I'll pick up where I stopped.`, cards: [{ kind: 'error', message: e.message }], replies: ['I added it, carry on'] });
@@ -507,7 +510,21 @@ export function directionFrom(t: string): string | null {
   return null;
 }
 
+/** The film: Claude makes the whole video itself (research, one idea, script, voice, one composition, looking at its own frames). See core/film. */
+async function filmStory(pid: string, jobId: string, instruction?: string) {
+  const pr = await progress(pid, jobId, instruction ? 'Revising the film' : 'Making the film');
+  await pr.step(instruction ? `“${instruction.slice(0, 90)}”` : 'Reading the sources for the one idea and its proof');
+  // what Claude does (reading a page, recording, writing, looking) is a step; what it thinks is the step's detail
+  const log: Log = (m) => { if (/^(Reading |Recording |Writing the film|Revising the film|Looking at |Making the music|Mixing )/.test(m)) void pr.step(m); else void pr.detail(m); };
+  const { summary } = await makeFilm(pid, log, { instruction });
+  await pr.finish(instruction ? 'Film revised' : 'Film ready');
+  const q = await getProject(pid);
+  const short = (summary.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+/g) || [summary]).slice(0, 3).join('').trim();
+  await post(pid, { role: 'nick', text: `${short ? short + ' ' : ''}It's ${Math.round(q.film?.total || 0)} seconds, playing on the right with the voice and music.${instruction ? '' : ' Tell me what to change, or render it.'}`, replies: ['Render it', 'Make the opening punchier', 'Try a different voice'] });
+}
+
 async function writeStory(pid: string, jobId: string) {
+  if (filmEnabled()) return filmStory(pid, jobId);
   const pr = await progress(pid, jobId, 'Writing the storyboard');
   await pr.step('Writing scenes from your verified facts');
   await storyboard(pid, sublog(pr), 'write'); // every scene laid out and playing in the preview; the drawings follow
@@ -550,9 +567,19 @@ async function render(pid: string, formats: FormatId[] | undefined, jobId: strin
     await post(pid, { role: 'nick', text: 'Done. Want a variation? I can tighten it, swap the layout, change the look, or redraw any beat.', cards: [{ kind: 'render', ids: fresh0.map((r) => r.id) }], replies: ['Cut a 30s version', 'Switch to overlay layout', 'Try another look'] });
     return;
   }
-  if (!p.scenes.length) { await post(pid, { role: 'nick', text: "There's no storyboard yet. Let me write one first.", replies: ['Write the storyboard'] }); return; }
-  const fm = (formats?.length ? formats : p.intake.formats) as FormatId[];
+  if (!p.scenes.length && !p.film?.html) { await post(pid, { role: 'nick', text: "There's no storyboard yet. Let me write one first.", replies: ['Write the storyboard'] }); return; }
+  const fm = (formats?.length ? formats : p.film?.html ? [p.film.format || p.intake.formats[0] || '4x5'] : p.intake.formats) as FormatId[];
   const pr = await progress(pid, jobId, 'Making your video');
+  if (p.film?.html) { // the film already has its voice and soundtrack: render it frame by frame
+    await pr.step(`Rendering ${fm.map((f) => f.replace('x', ':')).join(' + ')}`);
+    const before0 = new Set(p.renders.map((r) => r.id));
+    await renderProject(pid, fm, sublog(pr));
+    const fresh0 = (await getProject(pid)).renders.filter((r) => !before0.has(r.id));
+    await makePoster(pid, fresh0);
+    await pr.finish('Rendered');
+    await post(pid, { role: 'nick', text: 'Done. Here it is. Tell me anything to change and I will revise the film.', cards: [{ kind: 'render', ids: fresh0.map((r) => r.id) }], replies: ['Make the opening punchier', 'Try a different voice', 'Cut a 15s version'] });
+    return;
+  }
   if (config.elevenKey && !(await getProject(pid)).cast.members.length) { await pr.step('Casting the voice'); try { await castVoices(pid, sublog(pr)); } catch (e: any) { await pr.fail(e.message); } }
   if (config.elevenKey) { const c = (await getProject(pid)).cast; await pr.step(`Recording the voice-over${c.members.length ? ` (${c.members.map((m) => m.name).join(' + ')})` : ''}`); try { await voiceAll(pid, sublog(pr)); } catch (e: any) { await pr.fail(e.message); } }
   else await pr.step('No voice key set, so rendering with music and captions only');
@@ -623,6 +650,13 @@ async function fixPronunciation(pid: string, word: string, sayAs: string, jobId:
   const say = sayAs.trim().replace(/\s+/g, '-');
   await updateProject(pid, (pp) => { pp.intake.pronounce = { ...(pp.intake.pronounce || {}), [word.trim()]: say }; pp.audioFile = undefined; pp.audioHash = undefined; });
   const p = await getProject(pid);
+  if (p.film?.lines?.length && config.elevenKey) {
+    const pr = await progress(pid, jobId, 'Fixing the pronunciation');
+    await pr.step(`Recording the voice again, saying ${word} as “${say}”`);
+    await revoiceFilm(pid, sublog(pr)); await pr.finish('Voice re-recorded');
+    await post(pid, { role: 'nick', text: `Re-recorded the voice so it says **${word}** as “${say}”; the film follows the new timing. Play it on the right; if it's still not right, tell me how it should sound.`, replies: ['Render it'] });
+    return;
+  }
   if (!p.scenes.some((s) => s.vo?.text) || !config.elevenKey) { await post(pid, { role: 'nick', text: `Noted: the voice will say **${word}** as “${say}”. It applies the next time the voice is recorded.` }); return; }
   const pr = await progress(pid, jobId, 'Fixing the pronunciation');
   await pr.step(`Recording the voice again, saying ${word} as “${say}”`);
@@ -653,6 +687,11 @@ async function interpret(pid: string, text: string, jobId: string) {
     return;
   }
   if (plan.reply) await post(pid, { role: 'nick', text: plan.reply });
+  // a film is revised as a whole by Claude with what they said; only rendering, pronunciation, questions and skills are handled here
+  const KEEP = ['render', 'pronounce', 'ask', 'use_skill', 'drop_skill', 'list_skills', 'none'];
+  if (p.film?.html && filmEnabled()) {
+    if ((plan.actions || []).some((a: any) => !KEEP.includes(a.do))) return filmStory(pid, jobId, text);
+  }
   let restory = false; let changed = false; let ask = null as ReturnType<typeof normalizeForm>;
   for (const ac of plan.actions || []) {
     if (ac.do === 'ask' && !ask) ask = normalizeForm(ac.form);

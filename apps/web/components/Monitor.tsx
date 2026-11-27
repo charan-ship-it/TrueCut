@@ -39,7 +39,7 @@ export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, o
     };
     window.addEventListener('message', on); return () => window.removeEventListener('message', on);
   }); // eslint-disable-line
-  useEffect(() => { if (!p.scenes.length && !p.talk?.beats?.length) return; const h = setTimeout(() => { plog('comp.reload', { scenes: p.scenes.length, beats: p.talk?.beats?.length || 0, playing: want.current, preview: !!style }); post({ type: 'nm:comp', comp: c }); }, style ? 60 : 250); return () => clearTimeout(h); }, [c]); // eslint-disable-line
+  useEffect(() => { if (!p.scenes.length && !p.talk?.beats?.length && !p.film?.html) return; const h = setTimeout(() => { plog('comp.reload', { scenes: p.scenes.length, beats: p.talk?.beats?.length || 0, playing: want.current, preview: !!style }); post({ type: 'nm:comp', comp: c }); }, style ? 60 : 250); return () => clearTimeout(h); }, [c]); // eslint-disable-line
   useEffect(() => { post({ type: 'nm:audio', url: audio }); }, [audio]); // eslint-disable-line
   useEffect(() => { bindSeek((x: number) => { setT(x); post({ type: 'nm:seek', t: x }); }); }); // eslint-disable-line
   useEffect(() => {
@@ -63,7 +63,7 @@ export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, o
         <div className="seg">{Object.keys(DIMS).map((f) => <button key={f} className={fmt === f ? 'on' : ''} onClick={() => { want.current = false; setFmt(f); setPlaying(false); }}>{f.replace('x', ':')}</button>)}</div>
       </div>
       <div className="monbody">
-        {p.scenes.length || p.talk?.beats?.length ? (
+        {p.scenes.length || p.talk?.beats?.length || p.film?.html ? (
           <div className="screen" style={{ aspectRatio: `${w}/${h}`, width: `min(100%, calc((100vh - 250px) * ${w / h}))` }}>
             <iframe key={fmt} ref={ref} src={`/engine/player.html?format=${fmt}&assetBase=/api/files/${p.id}/`} title="Monitor" />
             <button className="bigplay" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}><span>{playing ? <I.pause size={22} /> : <I.play size={22} style={{ marginLeft: 3 }} />}</span></button>
@@ -78,7 +78,7 @@ export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, o
           </div>
         )}
       </div>
-      {(p.scenes.length > 0 || p.talk?.beats?.length > 0) && lay && <>
+      {(p.scenes.length > 0 || p.talk?.beats?.length > 0 || !!p.film?.html) && lay && <>
         <div className="transport">
           <button className="btn icon sm" onClick={toggle} title="Play / pause (Space)">{playing ? <I.pause size={14} /> : <I.play size={14} />}</button>
           <span className="tc" style={{ color: 'var(--ink)' }}>{tc(t)}</span><span className="tc dim">/ {tc(dur)}</span>
@@ -97,7 +97,7 @@ export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, o
           </div>
         </div>
         <div className="row" style={{ padding: '0 16px 16px', gap: 8 }}>
-          <span className="xs muted grow">{p.kind === 'talk' ? `${p.talk.beats.length} beats` : `${p.scenes.length} scenes`} · {errs ? <span style={{ color: 'var(--bad)' }}>{errs} unverified</span> : 'every number traced'}</span>
+          <span className="xs muted grow">{p.kind === 'talk' ? `${p.talk.beats.length} beats` : p.film?.html ? `${(p.film.scenes || []).length} scenes · one film` : `${p.scenes.length} scenes`} · {errs ? <span style={{ color: 'var(--bad)' }}>{errs} unverified</span> : 'every number traced'}</span>
           {last && <a className="btn sm" href={fileUrl(p.id, last.file)} download><I.download size={14} />Last render</a>}
           <button className="btn primary sm" disabled={busy} onClick={onRender}><I.film size={14} />Render</button>
         </div>

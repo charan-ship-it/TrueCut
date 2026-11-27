@@ -20,8 +20,8 @@ export const PROGRAM_MAX = 80000;
 export function programSafe(W, H) { const tall = H > 1500; return { top: tall ? 320 : 140, bottom: H - (tall ? 570 : 290), left: 60, right: W - 60 }; }
 
 /** Reduce a program's markup to what the sandbox needs. The CSP is the real wall; this removes what it would only block anyway. */
-export function sanitizeProgram(html) {
-  let h = String(html ?? '').slice(0, PROGRAM_MAX);
+export function sanitizeProgram(html, max = PROGRAM_MAX) {
+  let h = String(html ?? '').slice(0, max);
   h = h.replace(/<!--[\s\S]*?-->/g, '')
     // tags that load things, navigate, or could restate the policy: whole blocks when they close, then any stray open, close or void tag
     .replace(/<\s*(iframe|object|form|button|textarea|select|audio|video|frameset)\b[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, '')
@@ -63,7 +63,7 @@ function harness(P) {
   const say = (m) => { try { parent.postMessage(Object.assign({ tc: 1 }, m), '*'); } catch (e) { /* no parent */ } };
   window.addEventListener('error', (e) => { errors.push(String(e.message || e)); say({ k: 'err', msg: String(e.message || e) }); });
   window.TC = {
-    W: P.W, H: P.H, CC: P.CC, dur: P.dur, safe: P.safe, words: P.words, assets: P.assets, ease, clamp,
+    W: P.W, H: P.H, CC: P.CC, dur: P.dur, safe: P.safe, words: P.words, lines: P.lines || [], scenes: P.scenes || [], assets: P.assets, ease, clamp,
     lerp: (a, b, x) => a + (b - a) * x, mix: (t, a, b) => clamp((t - a) / Math.max(1e-6, b - a)),
     rng: mulberry, t: 0,
     /** a decoded <img> for a named asset (the project's own screenshots, logo, people). Ask for it at load, draw it from seek(). */
@@ -107,11 +107,11 @@ function harness(P) {
 const fontFaces = (fontData) => Object.entries(fontData || {}).map(([fam, faces]) => faces.map((f) => `@font-face{font-family:'${fam}';src:url(${f.data}) format('woff2');font-weight:${f.weight};font-style:${f.style || 'normal'};font-display:block}`).join('')).join('\n');
 
 /** The full document for one program scene. `P` is the numbers the harness exposes; `fontData` is {family: [{data, weight, style}]} already inlined. */
-export function programDoc(html, P, theme, fontData) {
+export function programDoc(html, P, theme, fontData, max) {
   const v = (k, x) => `--${k}:${x};`;
   const vars = v('a', theme.accent) + v('a2', theme.accent2) + v('cr', theme.ink) + v('ink', theme.ink) + v('mu', theme.muted) + v('bg', theme.bg) + v('bg2', theme.bg2) + v('card', theme.card) + v('ln', theme.line) + v('ai', theme.accentInk) +
     v('fb', `'${theme.fonts.body}',sans-serif`) + v('fd', `'${theme.fonts.display}',serif`) + v('fm', `'${theme.fonts.mono}',monospace`);
-  const body = sanitizeProgram(html);
+  const body = sanitizeProgram(html, max);
   const data = JSON.stringify(P).replace(/</g, '\\u003c');
   return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP}"><meta charset="utf-8">
 <style>${fontFaces(fontData)}

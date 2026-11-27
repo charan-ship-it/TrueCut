@@ -10,7 +10,8 @@ import { ROOT, config } from '@truecut/config';
 import { getProject, updateProject, newId } from '@truecut/db';
 import { projectDir, projectPath } from '@truecut/storage';
 import { ffmpeg, ffmpegPath } from './media';
-import { toComposition, projectLayout } from '@truecut/shared/compose';
+import { toComposition, projectLayout, layoutOf } from '@truecut/shared/compose';
+import { filmAudio } from '../film/audio';
 import { buildAudio } from '../audio/soundtrack';
 import { launchBrowser } from './browser';
 import { FORMATS } from '@truecut/engine/timeline.js';
@@ -56,12 +57,13 @@ export function renderProject(pid: string, formats: FormatId[], log: Log) {
 }
 async function renderProjectNow(pid: string, formats: FormatId[], log: Log) {
   let p = await getProject(pid);
-  if (!p.scenes.length) throw new Error('Storyboard is empty.');
+  const film = !!p.film?.html; // a film is one composition with its own soundtrack (see core/film)
+  if (!film && !p.scenes.length) throw new Error('Storyboard is empty.');
   log('Building soundtrack…', 2);
-  const audio = await buildAudio(pid, (m) => log(m, 3));
+  const audio = film ? await filmAudio(pid) : await buildAudio(pid, (m) => log(m, 3));
   p = await getProject(pid);
   const comp = toComposition(p);
-  const L = projectLayout(p);
+  const L: any = film ? layoutOf(comp) : projectLayout(p);
   const total = Math.ceil(L.duration * FPS);
   const workers = config.workers || Math.max(1, Math.min(6, Math.floor(os.cpus().length / 2)));
   const srv = await staticServer(pid);

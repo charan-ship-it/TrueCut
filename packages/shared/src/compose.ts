@@ -2,10 +2,12 @@
 import type { Project } from './types';
 import { layout } from '@truecut/engine/timeline.js';
 import { talkTimeline } from '@truecut/engine/talk.js';
+import { filmLayout } from '@truecut/engine/film.js';
 
 export function toComposition(p: Project) {
   const i = p.intake;
   if (p.kind === 'talk' && p.talk?.beats?.length) return talkComposition(p);
+  if (p.film?.html) return { mode: 'film', title: p.name, film: { html: p.film.html, total: p.film.total, format: p.film.format, fonts: p.film.fonts, scenes: p.film.scenes, lines: p.film.lines, assets: Object.fromEntries(Object.entries(p.film.assets || {}).map(([n, id]) => [n, p.visuals.find((v) => v.id === id)?.file]).filter(([, f]) => f)) } };
   const assets: Record<string, { url: string }> = {};
   for (const v of p.visuals) assets[v.id] = { url: v.file };
   return {
@@ -39,4 +41,4 @@ function talkComposition(p: Project) {
     talk: { layout: p.talk.layout, beats: p.talk.beats, duration: p.talk.duration, label: p.talk.label, proxies: p.talk.proxies, showCaptions: p.talk.showCaptions, captions: p.talk.captions || [] },
   };
 }
-export function layoutOf(comp: any) { return comp?.mode === 'talk' ? talkTimeline(comp) : layout(comp); }
+export function layoutOf(comp: any) { return comp?.mode === 'talk' ? talkTimeline(comp) : comp?.mode === 'film' ? filmLayout(comp) : layout(comp); }

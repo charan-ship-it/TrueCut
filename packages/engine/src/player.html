@@ -6,6 +6,7 @@
 <script type="module">
 import { mount as mountAd } from './runtime.js';
 import { mount as mountTalk } from './talk.js';
+import { mount as mountFilm } from './film.js';
 const q = new URLSearchParams(location.search);
 const format = q.get('format') || '4x5';
 const RENDER = q.get('render') === '1';
@@ -24,7 +25,7 @@ async function load(c) {
     if (media) { try { media.pause(); } catch {} }
     if (audio) { try { audio.pause(); } catch {} }
     if (playing) playing = false;
-    comp = c; const m = c && c.mode === 'talk' ? mountTalk : mountAd; inst = m(wrap, c, { format, assetBase: q.get('assetBase') || '', fontBase: './fonts/', render: RENDER });
+    comp = c; const m = c && c.mode === 'talk' ? mountTalk : c && c.mode === 'film' ? mountFilm : mountAd; inst = m(wrap, c, { format, assetBase: q.get('assetBase') || '', fontBase: './fonts/', render: RENDER });
     if (RENDER && c && c.mode === 'talk') { document.documentElement.style.background = 'transparent'; document.body.style.background = 'transparent'; }
     media = inst.media || null; if (media) { media.addEventListener('ended', () => { playing = false; parent.postMessage({ type: 'nm:ended', t: media.currentTime, duration: inst.duration, early: media.currentTime < inst.duration - 0.5 }, '*'); }); if (!RENDER) for (const ev of ['waiting', 'stalled', 'error']) media.addEventListener(ev, () => log(ev === 'error' ? 'media.error' : ev === 'waiting' ? 'waiting' : 'stall', { at: +media.currentTime.toFixed(2), code: media.error && media.error.code })); }
     window.DUR = inst.duration; window.render = (t) => inst.render(t); window.LAYOUT = inst.layout;

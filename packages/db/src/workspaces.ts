@@ -56,6 +56,8 @@ export async function mirrorCoreIdentity(i: { email: string; name?: string | nul
   return { id: row.id, email: row.email, name: row.name, image: row.image, workspaceId: i.workspaceId };
 }
 
+/** The workspace's display name (the AIX Core organisation name, stored when someone first signs in to it). */
+export async function getWorkspaceName(id: string): Promise<string | null> { const [w] = await db().select({ name: workspaces.name }).from(workspaces).where(eq(workspaces.id, id)).limit(1); return w?.name || null; }
 export async function getUser(id: string) { const [u] = await db().select().from(users).where(eq(users.id, id)).limit(1); return u || null; }
 /** The person's own display name (Settings → Profile). */
 export async function setUserName(id: string, name: string) {

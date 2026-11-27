@@ -5,7 +5,7 @@ import { useClerk } from '@clerk/nextjs';
 import { I } from './icons';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
-type Me = { user: { id: string; name: string; email: string; image?: string | null }; auth: boolean; role?: string; keys?: { anthropic?: string; elevenlabs?: string } };
+type Me = { user: { id: string; name: string; email: string; image?: string | null }; auth: boolean; workspace?: { name: string | null }; role?: string; keys?: { anthropic?: string; elevenlabs?: string } };
 
 const THEMES: { id: ThemeChoice; label: string; icon: (p: { size?: number }) => JSX.Element }[] = [
   { id: 'light', label: 'Light', icon: I.sun },
@@ -77,7 +77,7 @@ export default function AccountMenu({ me, health, theme, setTheme }: { me: Me | 
           <div className="am-sec">
             <div className="am-nm">{name}</div>
             {email && <div className="am-em ell">{email}</div>}
-            <div className="am-ws"><span className="ell">Workspace</span><span className="pill neu">{role}</span></div>
+            <div className="am-ws"><span className="ell" title={me?.workspace?.name || undefined}>{me?.workspace?.name || 'Workspace'}</span><span className="pill neu">{role}</span></div>
           </div>
           <div className="am-sec">
             <div className="am-lab" id="am-theme-l">Theme</div>

@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { api, fileUrl, timeAgo } from './api';
 import { I, TrueCutMark } from './icons';
 import { DIRECTIONS } from '@truecut/engine/styles.js';
-import { useClerk } from '@clerk/nextjs';
+import AccountMenu, { type ThemeChoice } from './AccountMenu';
 
 type Row = { id: string; name: string; stage: string; updatedAt: string; scenes: number; renders: number; thumb: string | null; video: string | null; style: string; favorite: boolean; busy: boolean; length: number; last: string; creator?: { name: string; image?: string | null } | null };
 type Me = { user: { id: string; name: string; email: string; image?: string | null }; auth: boolean; local?: boolean; role?: string; keys?: { anthropic?: string; elevenlabs?: string } };
@@ -25,13 +25,23 @@ function App({ children }: { children: React.ReactNode }) {
   const [health, setHealth] = useState<any>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [q, setQ] = useState('');
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setThemeState] = useState<ThemeChoice>('dark');
+  const setTheme = (t: ThemeChoice) => { setThemeState(t); try { localStorage.setItem('nm-theme', t); } catch {} };
+  const [reelOpen, setReelOpen] = useState(true);
   const refresh = () => api('/api/projects').then(setProjects).catch(() => setProjects([]));
   useEffect(() => { const load = () => api('/api/me').then((m) => { setMe(m); setBlocked(null); }).catch((e) => { if (BLOCKED.has(e.code)) setBlocked({ message: e.message }); }); load(); window.addEventListener('tc-me', load); return () => window.removeEventListener('tc-me', load); }, []);
-  useEffect(() => { refresh(); api('/api/health').then(setHealth).catch(() => {}); try { const t = localStorage.getItem('nm-theme') as any; if (t) setTheme(t); setCollapsed(localStorage.getItem('nm-side') === '1'); } catch {} }, []);
+  useEffect(() => { refresh(); api('/api/health').then(setHealth).catch(() => {}); try { const t = localStorage.getItem('nm-theme'); if (t === 'light' || t === 'dark' || t === 'system') setThemeState(t); setCollapsed(localStorage.getItem('nm-side') === '1'); setReelOpen(localStorage.getItem('nm-reel') !== '0'); } catch {} }, []);
   useEffect(() => { const busy = projects?.some((p) => p.busy); const t = setInterval(refresh, busy ? 2500 : 10000); return () => clearInterval(t); }, [projects]);
   useEffect(() => { refresh(); }, [path]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('nm-theme', theme); } catch {} }, [theme]);
+  // "system" resolves to light or dark and keeps following the OS while it is chosen
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => { document.documentElement.dataset.theme = theme === 'system' ? (mq.matches ? 'dark' : 'light') : theme; };
+    apply();
+    if (theme !== 'system') return;
+    mq.addEventListener('change', apply); return () => mq.removeEventListener('change', apply);
+  }, [theme]);
+  const toggleReel = () => setReelOpen((o) => { try { localStorage.setItem('nm-reel', o ? '0' : '1'); } catch {} return !o; });
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName) || (e.target as HTMLElement)?.isContentEditable;
@@ -44,9 +54,6 @@ function App({ children }: { children: React.ReactNode }) {
   const toggle = () => setCollapsed((c) => { try { localStorage.setItem('nm-side', c ? '0' : '1'); } catch {} return !c; });
   const list = useMemo(() => (projects || []).filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase())), [projects, q]);
   const cur = path.startsWith('/p/') ? path.split('/')[2] : '';
-  const chk = (id: string) => health?.checks?.find((c: any) => c.id === id);
-  // AI and Voice follow the keys this person's jobs will use (personal, workspace or server)
-  const ready = (id: string) => (id === 'anthropic' ? (me?.keys ? me.keys.anthropic !== 'none' : chk(id)?.ok) : id === 'eleven' ? (me?.keys ? me.keys.elevenlabs !== 'none' : chk(id)?.ok) : chk(id)?.ok);
 
   if (blocked) return <Blocked message={blocked.message} />;
   return (
@@ -61,19 +68,24 @@ function App({ children }: { children: React.ReactNode }) {
             </Link>
             <button className="btn ghost icon sm hide-c" title="Collapse sidebar (⌘\)" onClick={toggle}><I.side /></button>
           </div>
-          {collapsed && <button className="navbtn" title="Expand sidebar" onClick={toggle} style={{ justifyContent: 'center' }}><I.side /></button>}
-          <Link href="/" className="navbtn newbtn" onClick={() => setTimeout(() => document.getElementById('nm-composer')?.focus(), 80)} title="New video (N)" style={collapsed ? { justifyContent: 'center', padding: 0 } : {}}><I.plus /><span className="hide-c">New video</span><span className="kbd hide-c">N</span></Link>
-          <div className="hide-c" style={{ position: 'relative', margin: '2px 0 4px' }}>
-            <span style={{ position: 'absolute', left: 10, top: 9, color: 'var(--dim)' }}><I.search size={15} /></span>
-            <input id="nm-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search videos" style={{ paddingLeft: 32, height: 34, background: 'transparent' }} />
-            <span className="kbd" style={{ position: 'absolute', right: 8, top: 9 }}>⌘K</span>
+          {collapsed && <button className="navrow" title="Expand sidebar" onClick={toggle}><I.side /></button>}
+          <div className="searchbox hide-c">
+            <I.search size={15} />
+            <input id="nm-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search videos" />
+            <span className="keys"><span className="kbd">⌘</span><span className="kbd">K</span></span>
           </div>
-          <Link href="/" className={`navbtn ${path === '/' ? 'on' : ''}`} title="Studio"><I.home /><span className="hide-c">Studio</span></Link>
-          <Link href="/videos" className={`navbtn ${path === '/videos' ? 'on' : ''}`} title="Videos"><I.film /><span className="hide-c">Videos</span></Link>
-          <Link href="/library" className={`navbtn ${path === '/library' ? 'on' : ''}`} title="Screenshot library"><I.image /><span className="hide-c">Library</span></Link>
-          <Link href="/directions" className={`navbtn ${path === '/directions' ? 'on' : ''}`} title="Directions"><I.palette /><span className="hide-c">Directions</span></Link>
-          <div className="sidehd hide-c"><span className="mono">{me?.auth ? "Team reel" : "Your reel"}</span><span className="tc xs">{projects?.length ?? ''}</span></div>
-          <div className="reel hide-c">
+          <Link href="/" className="navrow" onClick={() => setTimeout(() => document.getElementById('nm-composer')?.focus(), 80)} title="New video (N)"><span className="ic plus"><I.plus /></span><span className="hide-c">New video</span><span className="kbd hide-c">N</span></Link>
+          <nav className="navgroup" aria-label="Main">
+            <Link href="/" className={`navrow ${path === '/' ? 'on' : ''}`} title="Studio"><span className="ic"><I.home /></span><span className="hide-c">Studio</span></Link>
+            <Link href="/videos" className={`navrow ${path === '/videos' ? 'on' : ''}`} title="Videos"><span className="ic"><I.film /></span><span className="hide-c">Videos</span></Link>
+            <Link href="/library" className={`navrow ${path === '/library' ? 'on' : ''}`} title="Screenshot library"><span className="ic"><I.image /></span><span className="hide-c">Library</span></Link>
+            <Link href="/directions" className={`navrow ${path === '/directions' ? 'on' : ''}`} title="Directions"><span className="ic"><I.palette /></span><span className="hide-c">Directions</span></Link>
+          </nav>
+          <button type="button" className="grouphd hide-c" aria-expanded={reelOpen} onClick={toggleReel}>
+            <span>{me?.auth ? 'Team reel' : 'Your reel'}{projects ? ` · ${projects.length}` : ''}</span>
+            <span className={`gchev ${reelOpen ? '' : 'shut'}`}><I.chevDown size={14} /></span>
+          </button>
+          <div className="reel hide-c" hidden={!reelOpen}>
             {projects === null ? [0, 1, 2].map((i) => <div key={i} className="reelitem"><span className="poster" /><span className="grow"><span className="t" style={{ display: 'block', width: '70%', height: 10, background: 'var(--panel3)', borderRadius: 4 }} /></span></div>)
               : list.length === 0 ? <div className="dim xs" style={{ padding: '6px 9px' }}>{q ? 'No matches.' : 'Your videos will appear here.'}</div>
               : list.map((p) => (
@@ -85,18 +97,11 @@ function App({ children }: { children: React.ReactNode }) {
                   </span>
                 </Link>))}
           </div>
-          {collapsed && <div className="grow" />}
+          {(collapsed || !reelOpen) && <div className="grow" />}
           <div className="sidefoot">
-            <div className="row hide-c" style={{ padding: '4px 9px 6px', gap: 12 }} title={health?.checks?.map((c: any) => `${c.label}: ${c.ok ? 'ready' : c.hint}`).join('\n')}>
-              {[['anthropic', 'AI'], ['eleven', 'Voice'], ['chromium', 'Render']].map(([id, l]) => <span key={id} className="row xs muted" style={{ gap: 5 }}><span className={`dot ${ready(id) ? 'on' : chk(id) || me ? 'warn' : ''}`} />{l}</span>)}
-            </div>
-            {me?.auth && <div className="whoami hide-c" title={me.user.email}>
-              {me.user.image ? <img src={me.user.image} alt="" referrerPolicy="no-referrer" /> : <span className="av">{(me.user.name || me.user.email)[0]?.toUpperCase()}</span>}
-              <span className="grow ell xs">{me.user.name || me.user.email}</span>
-              <SignOut />
-            </div>}
-            <Link href="/settings" className={`navbtn ${path.startsWith('/settings') ? 'on' : ''}`} title="Settings"><I.gear /><span className="hide-c">Settings</span></Link>
-            <button className="navbtn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle theme">{theme === 'dark' ? <I.sun /> : <I.moon />}<span className="hide-c">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span></button>
+            <Link href="/settings" className={`navrow ${path.startsWith('/settings') ? 'on' : ''}`} title="Settings"><span className="ic"><I.gear /></span><span className="hide-c">Settings</span></Link>
+            <div className="footline" />
+            <AccountMenu me={me} health={health} theme={theme} setTheme={setTheme} />
           </div>
         </aside>
         <main className="main">{children}</main>
@@ -117,6 +122,4 @@ function Blocked({ message }: { message: string }) {
     </div></div>
   );
 }
-/** Only rendered when sign-in is on, which is when the Clerk provider is mounted. */
-function SignOut() { const { signOut } = useClerk(); return <button className="btn ghost sm" onClick={() => signOut({ redirectUrl: '/' })}>Sign out</button>; }
 export const stageLabel = (s: string) => ({ sources: 'Reading', facts: 'Facts ready', questions: 'Waiting on you', storyboard: 'Storyboard', voice: 'Voicing', render: 'Ready to render', done: 'Rendered' } as any)[s] || s;

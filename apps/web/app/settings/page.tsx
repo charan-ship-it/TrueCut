@@ -1,43 +1,82 @@
 'use client';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { createPortal } from 'react-dom';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '../../components/api';
 import { I } from '../../components/icons';
 import { TeamTab } from '../../components/TeamTab';
 
 type Tab = 'profile' | 'keys' | 'models' | 'skills' | 'team' | 'usage' | 'extension';
-const TABS: [Tab, string][] = [['profile', 'Profile'], ['keys', 'API keys'], ['models', 'Models & budget'], ['skills', 'Skills'], ['team', 'Team'], ['usage', 'Usage'], ['extension', 'Capture extension']];
+const GROUPS: { name: string; items: { key: Tab; label: string; desc: string; icon: (p: { size?: number }) => JSX.Element }[] }[] = [
+  { name: 'You', items: [{ key: 'profile', label: 'Profile', desc: 'Your name and email, shown next to the videos you make.', icon: I.user }] },
+  { name: 'Workspace', items: [
+    { key: 'team', label: 'Team', desc: 'Who can make videos in this workspace, and their roles.', icon: I.users },
+    { key: 'keys', label: 'API keys', desc: 'The Anthropic and ElevenLabs keys your jobs use.', icon: I.key },
+    { key: 'models', label: 'Models & budget', desc: 'Which model writes and draws, and how much a month may spend.', icon: I.chip },
+    { key: 'usage', label: 'Usage', desc: 'What this workspace has spent this month.', icon: I.chart },
+  ] },
+  { name: 'Studio', items: [
+    { key: 'skills', label: 'Skills', desc: 'The steps Nick follows at each stage of a video.', icon: I.wand },
+    { key: 'extension', label: 'Capture extension', desc: 'The Chrome extension that captures screenshots for the library.', icon: I.puzzle },
+  ] },
+];
+const ALL = GROUPS.flatMap((g) => g.items.map((i) => ({ ...i, group: g.name })));
 
 export default function SettingsPage() { return <Suspense fallback={null}><Settings /></Suspense>; }
 
 function Settings() {
   const sp = useSearchParams(); const r = useRouter();
-  const tab = (TABS.find(([k]) => k === sp.get('tab'))?.[0] || 'profile') as Tab;
+  const cur = ALL.find((x) => x.key === sp.get('tab')) || ALL[0];
+  const tab = cur.key;
   const [s, setS] = useState<any>(null); const [err, setErr] = useState('');
+  const [actions, setActions] = useState<HTMLElement | null>(null);
   const load = useCallback(() => api('/api/settings').then(setS).catch((e) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
   return (
-    <div className="page settings">
-      <h1 className="serif" style={{ fontSize: 40, fontWeight: 400, margin: '8px 0 6px' }}>Settings</h1>
-      <p className="muted small" style={{ margin: '0 0 18px' }}>{s ? <>You are {s.role === 'owner' ? 'an owner' : 'a member'} of this workspace.{s.role !== 'owner' ? ' Owners manage the shared key, models and budget.' : ''}</> : ' '}</p>
-      <div className="tabs" role="tablist">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => r.replace(`/settings?tab=${k}`)}>{l}</button>)}</div>
-      {err && <div className="issue error" style={{ marginTop: 16 }}>{err}</div>}
-      <div style={{ marginTop: 20 }}>
-        {!s ? <div className="dim small">Loading…</div>
-          : tab === 'profile' ? <Profile />
-          : tab === 'keys' ? <Keys s={s} reload={load} />
-          : tab === 'models' ? <Models s={s} setS={setS} />
-          : tab === 'skills' ? <Skills />
-          : tab === 'team' ? <TeamTab />
-          : tab === 'usage' ? <Usage />
-          : <Extension />}
-      </div>
+    <div className="set settings">
+      <nav className="set-nav" aria-label="Settings">
+        <h2>Settings</h2>
+        {GROUPS.map((g) => (
+          <div key={g.name}>
+            <div className="grouphd">{g.name}</div>
+            <div className="navgroup">
+              {g.items.map((i) => <Link key={i.key} href={`/settings?tab=${i.key}`} replace className={`navrow ${tab === i.key ? 'on' : ''}`} aria-current={tab === i.key ? 'page' : undefined}><span className="ic"><i.icon size={16} /></span>{i.label}</Link>)}
+            </div>
+          </div>
+        ))}
+      </nav>
+      <main className="set-pane">
+        <div className="set-in">
+          <select className="set-picker" aria-label="Settings section" value={tab} onChange={(e) => r.replace(`/settings?tab=${e.target.value}`)}>
+            {GROUPS.map((g) => <optgroup key={g.name} label={g.name}>{g.items.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}</optgroup>)}
+          </select>
+          <header className="set-head">
+            <div>
+              <div className="set-eyebrow">{cur.group}</div>
+              <h1 className="set-title">{cur.label}</h1>
+              <p className="set-desc">{cur.desc}</p>
+            </div>
+            <div className="row" ref={setActions} />
+          </header>
+          {s && s.role !== 'owner' && <div className="set-notice">Owners manage the shared key, models and budget. You can change your profile and personal keys.</div>}
+          {err && <div className="issue error" style={{ marginBottom: 16 }}>{err}</div>}
+          {!s ? <div className="dim small">Loading…</div>
+            : tab === 'profile' ? <Profile actions={actions} />
+            : tab === 'keys' ? <Keys s={s} reload={load} />
+            : tab === 'models' ? <Models s={s} setS={setS} />
+            : tab === 'skills' ? <Skills />
+            : tab === 'team' ? <TeamTab />
+            : tab === 'usage' ? <Usage />
+            : <Extension />}
+        </div>
+      </main>
     </div>
   );
 }
 
 // ───────── Profile ─────────
-function Profile() {
+function Profile({ actions }: { actions: HTMLElement | null }) {
   const [me, setMe] = useState<any>(null); const [name, setName] = useState(''); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ t: string; bad?: boolean } | null>(null);
   useEffect(() => { api('/api/me').then((m) => { setMe(m); setName(m.user.name || ''); }).catch((e) => setMsg({ t: e.message, bad: true })); }, []);
   const save = async (e: React.FormEvent) => {
@@ -47,14 +86,16 @@ function Profile() {
     setBusy(false);
   };
   if (!me) return <div className="dim small">Loading…</div>;
+  const dirty = !!name.trim() && name.trim() !== me.user.name;
   return (
     <div className="ccard" style={{ maxWidth: 560 }}>
+      {me.auth && actions && createPortal(<><button type="button" className="btn" disabled={busy || name === (me.user.name || '')} onClick={() => { setName(me.user.name || ''); setMsg(null); }}>Discard</button><button type="submit" form="profile-form" className="btn primary" disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save changes'}</button></>, actions)}
       <div className="hd"><h3>Your profile</h3></div>
-      <form className="bd col" style={{ gap: 14 }} onSubmit={save}>
+      <form id="profile-form" className="bd col" style={{ gap: 14 }} onSubmit={save}>
         <label className="f"><span>Name</span><input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Your name" disabled={!me.auth} /></label>
-        <div className="xs dim">Shown in the sidebar and next to the videos you make.{!me.auth ? ' Sign-in is off on this machine, so there is no profile to save.' : ''}</div>
+        <div className="xs dim">Shown in the account menu and next to the videos you make.{!me.auth ? ' Sign-in is off on this machine, so there is no profile to save.' : ''}</div>
         <label className="f"><span>Email</span><input value={me.user.email} disabled readOnly /></label>
-        {me.auth && <div className="row" style={{ gap: 10, alignItems: 'center' }}><button className="btn primary" disabled={busy || !name.trim() || name.trim() === me.user.name}>{busy ? 'Saving…' : 'Save'}</button>{msg && <span className={`xs ${msg.bad ? 'bad' : 'muted'}`}>{msg.t}</span>}</div>}
+        {msg && <span className={`xs ${msg.bad ? 'bad' : 'muted'}`}>{msg.t}</span>}
       </form>
     </div>
   );

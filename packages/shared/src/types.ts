@@ -70,6 +70,7 @@ export const Intake = z.object({
   dataLabel: z.string().default(''),     // e.g. "Live data · Sep 2026"
   request: z.string().default(''),       // the customer's opening brief, in their own words (director/brief.ts)
   voiceNote: z.string().default(''),     // the voice they asked for, e.g. "warm female"
+  pronounce: z.record(z.string()).optional(), // word → how the voice engine should say it ("Slalom" → "SLAH-lum"); captions keep the word
   lookNote: z.string().default(''),      // the look they asked for, e.g. "calm, premium, warm"
 });
 export type Intake = z.infer<typeof Intake>;
@@ -194,5 +195,6 @@ export const Project = z.object({
   favorite: z.boolean().default(false),
   agentBusy: z.boolean().default(false),
   agentSince: z.string().optional(),     // when the current turn was claimed (guards double submits)
+  blockedAction: z.any().optional(),     // the step Nick stopped at for want of a Claude key; run again once a key is there
 });
 export type Project = z.infer<typeof Project>;

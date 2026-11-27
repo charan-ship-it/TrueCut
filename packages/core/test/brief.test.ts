@@ -118,3 +118,13 @@ describe('logo tone', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+import { shortName } from '../src/ads/ai';
+describe('names', () => {
+  it('keeps a name to what people say, not a description', () => {
+    expect(shortName('Slalom (AI transformation, legacy modernization & digital product building services)')).toBe('Slalom');
+    expect(shortName('Scribe — the AI notetaker')).toBe('Scribe');
+    expect(shortName('Agent Nick')).toBe('Agent Nick');
+    expect(shortName('Coca-Cola')).toBe('Coca-Cola');
+  });
+});

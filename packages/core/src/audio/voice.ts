@@ -58,6 +58,23 @@ export async function synthLine(pid: string, text: string, voiceId: string, opts
   return { duration, words, file, hash };
 }
 
+const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The line as the voice engine should hear it: each word with a fixed pronunciation is swapped for its respelling ("Slalom" → "SLAH-lum"). */
+export function spokenText(text: string, pronounce?: Record<string, string>) {
+  let t = text;
+  for (const [w, say] of Object.entries(pronounce || {})) if (w.trim() && say.trim()) t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc(w.trim())}(?![\\p{L}\\p{N}])`, 'giu'), say.trim().replace(/\s+/g, '-'));
+  return t;
+}
+/** Word timings come back for the respelled line; put the real words back so the captions read "Slalom", not "SLAH-lum". */
+export function realWords(words: { w: string; s: number; e: number }[], pronounce?: Record<string, string>) {
+  const back = new Map(Object.entries(pronounce || {}).map(([w, say]) => [say.trim().replace(/\s+/g, '-').toLowerCase(), w.trim()]));
+  if (!back.size) return words;
+  return words.map((x) => {
+    const m = x.w.match(/^([^\p{L}\p{N}]*)(.*?)((?:['’]s)?[^\p{L}\p{N}]*)$/u)!; // "SLAH-lum's," → "Slalom's,"
+    const real = back.get(m[2].toLowerCase()); return real ? { ...x, w: m[1] + real + m[3] } : x;
+  });
+}
+
 export async function voiceAll(pid: string, log: Log) {
   const p = await getProject(pid);
   // Founder talks keep the founder's own recorded voice. Nothing is ever synthesised for them.
@@ -74,8 +91,10 @@ export async function voiceAll(pid: string, log: Log) {
     const prev = lines.slice(0, i).reverse().find((x) => member(x.id)?.voiceId === m?.voiceId)?.vo?.text;
     const next = lines.slice(i + 1).find((x) => member(x.id)?.voiceId === m?.voiceId)?.vo?.text;
     log(`Voicing scene ${k}/${lines.length}${m ? ` (${m.name || m.role})` : ''}: “${s.vo!.text.slice(0, 50)}”`, (k / lines.length) * 95);
-    const r = await synthLine(pid, s.vo!.text, m?.voiceId || fallback, { energy: m?.energy, prev, next });
-    await updateProject(pid, (pp) => { const sc = pp.scenes.find((x) => x.id === s.id); if (sc && sc.vo && sc.vo.text === s.vo!.text) Object.assign(sc.vo, { duration: r.duration, words: r.words, file: r.file, hash: r.hash }); });
+    const say = p.intake.pronounce; const spoken = (t?: string) => (t ? spokenText(t, say) : t);
+    const r = await synthLine(pid, spoken(s.vo!.text)!, m?.voiceId || fallback, { energy: m?.energy, prev: spoken(prev), next: spoken(next) });
+    const words = realWords(r.words, say);
+    await updateProject(pid, (pp) => { const sc = pp.scenes.find((x) => x.id === s.id); if (sc && sc.vo && sc.vo.text === s.vo!.text) Object.assign(sc.vo, { duration: r.duration, words, file: r.file, hash: r.hash }); });
   }
   await updateProject(pid, (pp) => { pp.audioFile = undefined; pp.audioHash = undefined; if (pp.stage === 'storyboard') pp.stage = 'voice'; });
   const voices = new Set(lines.map((s) => member(s.id)?.voiceId || fallback));

@@ -26,3 +26,17 @@ describe('voice noise reduction', () => {
     expect(noiseAfter).toBeLessThan(noiseBefore - 6); // background at least 6 dB quieter (loudness levelling is included)
   }, 60000);
 });
+
+import { spokenText, realWords } from '../src/audio/voice';
+describe('pronunciation', () => {
+  const say = { Slalom: 'SLAH-lum' };
+  it('sends the respelling to the voice engine, whole words only', () => {
+    expect(spokenText("Slalom embeds teams. That's Slalom's way.", say)).toBe("SLAH-lum embeds teams. That's SLAH-lum's way.");
+    expect(spokenText('Slaloms and slalom-ish stay', { Slalom: 'SLAH-lum' })).toBe('Slaloms and SLAH-lum-ish stay');
+    expect(spokenText('No change here', undefined)).toBe('No change here');
+  });
+  it('puts the real word back in the caption timings', () => {
+    const w = realWords([{ w: 'SLAH-lum', s: 0, e: 0.4 }, { w: "SLAH-lum's,", s: 0.5, e: 0.9 }, { w: 'teams.', s: 1, e: 1.2 }], say);
+    expect(w.map((x) => x.w)).toEqual(['Slalom', "Slalom's,", 'teams.']);
+  });
+});

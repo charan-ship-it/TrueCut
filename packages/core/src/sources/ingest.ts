@@ -41,8 +41,18 @@ const EXTRACT_JS = `(() => {
   const abs = (u) => { try { return new URL(u, location.href).href; } catch (e) { return ''; } };
   const links = [...document.querySelectorAll('a[href]')].map((a) => ({ href: abs(a.getAttribute('href') || ''), text: (a.textContent || '').trim().slice(0, 60) }))
     .filter((l) => l.href.startsWith(location.origin) && !l.href.includes('#') && !/\\.(pdf|zip|png|jpg|svg)$/i.test(l.href));
-  const logos = [...document.querySelectorAll('header img, nav img, a[href="/"] img, img[alt*="logo" i], img[src*="logo" i], img[class*="logo" i]')]
-    .map((i) => abs(i.currentSrc || i.src)).filter(Boolean).slice(0, 3);
+  // The brand's own logo is the one in the header or the link home, or one named after the site. A "logo" image further down
+  // the page is a client's or a partner's (a logo wall), never the brand's: those are left out.
+  const host = location.hostname.replace(/^www\\./, '').split('.')[0].toLowerCase();
+  const isHome = (a) => { try { const u = new URL(a.href); return u.origin === location.origin && /^(\\/[a-z]{2}(-[a-z]{2})?){0,2}$/i.test(u.pathname.replace(/\\/+$/, '')); } catch (e) { return false; } };
+  const logos = [...new Set([...document.querySelectorAll('img')].map((i) => {
+    const a = i.closest('a'); const top = !!i.closest('header, nav, [role="banner"]'); const r = i.getBoundingClientRect(); const high = r.top + window.scrollY < 220 && r.width > 0;
+    const txt = ((i.alt || '') + ' ' + (i.currentSrc || i.src || '') + ' ' + String(i.className || '')).toLowerCase();
+    const named = host.length > 2 && txt.includes(host);
+    let s = (a && isHome(a) ? 3 : 0) + (top ? 2 : 0) + (high ? 1 : 0) + (named ? 3 : 0) + (/logo/.test(txt) ? 1 : 0);
+    if (!top && !high && !named) s = 0;
+    return { src: abs(i.currentSrc || i.src), s };
+  }).filter((c) => c.s >= 3 && c.src).sort((x, y) => y.s - x.s).map((c) => c.src))].slice(0, 2);
   const s = document.querySelector('header svg, nav svg, a[href="/"] svg');
   const svgLogo = s && s.getBoundingClientRect().width > 40 ? s.outerHTML.slice(0, 20000) : '';
   const counts = {};

@@ -23,7 +23,7 @@ import { checkScenes } from '@truecut/shared/facts';
 import { defineHandler, enqueue, isBusy, type Log } from '@truecut/queue';
 import { DIRECTIONS, CAPTIONS, CAPTION_STYLES } from '@truecut/engine/styles.js';
 import { deriveBrandLanguage, dropBrandLook, applyBrandLanguage, useSavedBrand, savedBrand } from '../brand/language';
-import { UserFacingError } from '../system/errors';
+import { UserFacingError, MissingKey } from '../system/errors';
 import { runAgent, sdkEnabled, z, type AgentTool } from '../agent/sdk';
 import { useBuiltins, chooseSkills, skillBlock, projectSkills, toggleSkill } from '../skills/skills';
 import type { Angle, ChatMsg, FormatId, Project } from '@truecut/shared/types';
@@ -32,6 +32,7 @@ import { slog } from '../system/log';
 import { programsEnabled, authorPrograms } from '../design/program';
 import { briefCandidate, readBrief, briefSummary, briefBlock } from './brief';
 import { normalizeForm, FORM_SPEC, ASK_GUIDE } from './form';
+import { wrongProduct } from '../design/pictures';
 import { detectSources, type Attachment } from '@truecut/shared/detect';
 export { detectSources, type Attachment };
 export type Action =
@@ -97,7 +98,13 @@ export async function startTurn(pid: string, action: Action, opts: { createdBy?:
 defineHandler<{ action: Action }>('nick', async ({ action }, { job }) => {
   const pid = job.projectId!;
   try { await turn(pid, action, job.id); }
-  catch (e: any) { await post(pid, { role: 'nick', text: `Something went wrong: ${e.message}`, cards: [{ kind: 'error', message: e.message }], replies: ['Try again'] }); throw e; }
+  catch (e: any) {
+    if (e instanceof MissingKey) { // stopped for want of a key: say which, and carry on from here once it is added
+      await updateProject(pid, (pp) => { pp.blockedAction = pp.blockedAction || action; });
+      await post(pid, { role: 'nick', text: `${e.message} I've stopped here rather than fill it in with a template. Tell me to carry on once it's added and I'll pick up where I stopped.`, cards: [{ kind: 'error', message: e.message }], replies: ['I added it, carry on'] });
+      return;
+    }
+    await post(pid, { role: 'nick', text: `Something went wrong: ${e.message}`, cards: [{ kind: 'error', message: e.message }], replies: ['Try again'] }); throw e; }
   finally { await updateProject(pid, (pp) => { pp.agentBusy = false; }); }
 });
 
@@ -123,7 +130,31 @@ async function turn(pid: string, a: Action, jobId: string) {
   finally { slog('nick', 'turn.end', { project: pid, type: a.type, job: jobId, ms: Date.now() - t0 }); }
 }
 
+/** True for a video that was put together by the old no-key templates: its story was never written by Claude. */
+const madeWithoutClaude = (p: Project) => /^Template storyboard/.test(p.brief?.concept || '');
+
 async function turnInner(pid: string, a: Action, jobId: string) {
+  const p0 = await getProject(pid);
+  // Everything but a render needs Claude. Without a key Nick says so and stops: a template is never passed off as the work.
+  if (a.type !== 'render' && !config.anthropicKey) {
+    await updateProject(pid, (pp) => { pp.blockedAction = pp.blockedAction || a; });
+    await post(pid, { role: 'nick', text: "I can't make this properly without a Claude key, so I've stopped here rather than fill it in with a template. Add an Anthropic key in **Settings → API keys** (or ask whoever runs TrueCut to set one on the server), then tell me to carry on and I'll pick up exactly where I stopped.", cards: [{ kind: 'error', message: 'No Anthropic (Claude) API key for this workspace.' }], replies: ['I added it, carry on'] });
+    return;
+  }
+  // A key is there now: run the step that was stopped (whatever the reply says, unless it brings something new to read)
+  if (p0.blockedAction && (a.type === 'message' || a.type === 'reply') && !(a.type === 'message' && (a.attachments?.length || detectSources(a.text).length))) {
+    const blocked = p0.blockedAction as Action;
+    await updateProject(pid, (pp) => { pp.blockedAction = undefined; });
+    await post(pid, { role: 'nick', text: 'Thanks, the Claude key works. Carrying on from where I stopped.' });
+    return turnInner(pid, blocked, jobId);
+  }
+  if (p0.blockedAction) await updateProject(pid, (pp) => { pp.blockedAction = undefined; });
+  // A video the old templates made before a key was added: redo it properly from the same sources, instead of only recasting the voice
+  if (madeWithoutClaude(p0) && (a.type === 'message' || a.type === 'reply') && p0.sources.some((s) => s.status === 'ready') && !(a.type === 'message' && (a.attachments?.length || detectSources(a.text).length))) {
+    await updateProject(pid, (pp) => { pp.brief = undefined as any; pp.scenes = []; pp.angles = []; pp.angleId = undefined as any; pp.audioFile = undefined; pp.audioHash = undefined; });
+    await post(pid, { role: 'nick', text: "This video was put together from templates because there was no Claude key at the time, so it isn't really about your company. Now that there's a key, I'm redoing it properly from the same sources: reading them again, then the questions, the angles and the storyboard." });
+    return intake(pid, [], '', jobId);
+  }
   if (a.type === 'answers') return afterAnswers(pid, a.answers, jobId);
   if (a.type === 'angle') return pickAngle(pid, a.id, jobId);
   if (a.type === 'direction') return setDirection(pid, a.preset, jobId, true);
@@ -146,8 +177,8 @@ async function turnInner(pid: string, a: Action, jobId: string) {
       await post(pid, { role: 'nick', text: briefSummary(await getProject(pid)) }); return intake(pid, [...found, { kind: 'text', label: 'Your brief', ref: text }], '', jobId, true);
     }
   }
-  // Pictures dropped into a video that already has scenes ("this is Scribe's logo") are added to it. They do not restart the reading of sources and the questions.
-  if (a.type === 'message' && p.scenes.length && found.length && found.every((f) => f.kind === 'upload' && IMAGE.test(f.label))) return addPictures(pid, found, text, jobId);
+  // Pictures dropped into a video already under way ("this is Scribe's logo"), from the questions on, are added to it. They do not restart the reading of sources and the questions.
+  if (a.type === 'message' && (p.scenes.length || p.facts.length) && found.length && found.every((f) => f.kind === 'upload' && IMAGE.test(f.label))) return addPictures(pid, found, text, jobId);
   if (found.length) return intake(pid, found, text, jobId);
   if (!p.sources.length) {
     // just notes, no links: treat substantial text as a source
@@ -174,11 +205,14 @@ async function addPictures(pid: string, items: Attachment[], text: string, jobId
   if (!fresh.length) { await pr.finish("Couldn't read that"); await post(pid, { role: 'nick', text: "I couldn't read that picture. Try a PNG or JPG." }); return; }
   const isLogo = SAYS_LOGO.test(text) || fresh.some((v) => v.kind === 'logo');
   await updateProject(pid, (pp) => {
+    if (isLogo) for (const v of pp.visuals) if (v.kind === 'logo' && !fresh.some((f) => f.id === v.id)) v.use = false; // the logo they gave replaces any we found
     for (const v of pp.visuals.filter((x) => fresh.some((f) => f.id === x.id))) { v.use = true; if (isLogo) { v.kind = 'logo'; v.description = `The brand's own logo, supplied by the customer. Use it exactly as it is.`; } }
     if (isLogo) pp.intake.logoVisual = fresh[0].id;
   });
+  if (!isLogo && !(await getProject(pid)).scenes.length) { await pr.finish('Added'); await post(pid, { role: 'nick', text: `Added ${fresh.length > 1 ? `${fresh.length} pictures` : 'the picture'}. I'll use ${fresh.length > 1 ? 'them' : 'it'} when I draw the scenes.` }); return; }
   if (!isLogo) { await pr.finish('Added'); await post(pid, { role: 'nick', text: `Added ${fresh.length > 1 ? `${fresh.length} pictures` : 'the picture'} to this video's library. Tell me which scene should use ${fresh.length > 1 ? 'them' : 'it'} (“put it in scene 3”) and I'll redraw that scene.`, replies: ['Use it in the reveal', 'Use it in the last scene'] }); return; }
   const ids = logoScenes(await getProject(pid));
+  if (!ids.length) { await pr.finish('Logo saved'); await post(pid, { role: 'nick', text: "Got your logo. I'll use it exactly as it is wherever the brand shows in the video." }); return; }
   await pr.step(`Putting your logo into ${ids.length} scene${ids.length === 1 ? '' : 's'}`);
   if (programsEnabled() && ids.length) await authorPrograms(pid, sublog(pr), ids, LOGO_RULE).catch((e: any) => pr.fail(e.message));
   await pr.finish('Logo in place');
@@ -263,7 +297,13 @@ async function intake(pid: string, items: Attachment[], text: string, jobId: str
   // from a brief, the questions are only the gaps: with none, there is nothing to ask and the story starts (the brief was the answer)
   if (fromBrief && !(await getProject(pid)).questions.length) return afterAnswers(pid, {}, jobId);
   await updateProject(pid, (pp) => { pp.stage = 'questions'; });
-  await post(pid, { role: 'nick', text: fromBrief ? "Your brief covers most of it. These are the things it didn't say: I've pre-filled my best guesses, so change what's wrong and send." : "A few things only you know. I've pre-filled my best guesses, so change what's wrong and send.", cards: [{ kind: 'questions' }] });
+  await post(pid, { role: 'nick', text: (fromBrief ? "Your brief covers most of it. These are the things it didn't say: I've pre-filled my best guesses, so change what's wrong and send." : "A few things only you know. I've pre-filled my best guesses, so change what's wrong and send.") + noLogoNote(await getProject(pid)), cards: [{ kind: 'questions' }] });
+}
+
+/** No logo we're sure is the brand's own (a client's or a partner's mark doesn't count): ask for it rather than draw one or use the wrong one. */
+function noLogoNote(p: Project) {
+  const own = p.visuals.some((v) => v.kind === 'logo' && v.use && !wrongProduct(v.description));
+  return own ? '' : `\n\nOne more: I couldn't find a logo I'm sure is ${p.intake.brandName || p.intake.productName || 'yours'}. Drop the logo file here (PNG) so the video uses the real one; otherwise I'll set the name in type and won't draw a mark.`;
 }
 
 function summaryLine(p: Project, verified: number, shots: number) {
@@ -360,28 +400,23 @@ async function proposeAngles(pid: string): Promise<Angle[]> {
   const p = await getProject(pid);
   const facts = p.facts.filter((f) => f.approved).slice(0, 40).map((f) => `${f.id} [${f.kind}] ${f.statement}`).join('\n');
   const qa = p.questions.map((q) => `Q: ${q.question}\nA: ${q.answer || q.suggested}`).join('\n');
-  if (config.anthropicKey) {
+  if (!config.anthropicKey) throw new MissingKey('anthropic', 'Finding the angles');
+  {
     const picked = await chooseSkills(pid).catch(() => null);
     if (picked) await post(pid, { role: 'nick', text: `Following your team's skills on this one: ${picked.names.map((n) => `**${n}**`).join(', ')}.${picked.why ? ' ' + picked.why : ''} Say “drop the ${picked.names[0]} skill” to leave one out.` });
     const skills = await skillBlock(pid, 'angles').catch(() => '');
-    try {
+    {
       const out = await callTool<any>({
         model: config.creativeModel, maxTokens: 3000,
-        system: `You are a creative director. Propose three angles for a ${p.intake.length}s motion-graphics ad that are GENUINELY different from each other — different emotional route, different structure, different look. Hooks must be built only from the facts listed (no invented numbers). Directions available:\n${Object.entries(DIRECTIONS).map(([k, d]: any) => `- ${k}: ${d.vibe}`).join('\n')}\nPick a different direction for each angle.${p.intake.request ? ' The customer wrote a brief: put the angle that follows it most faithfully FIRST (it will be made without asking), and make the other two real alternatives.' : ''}${skills}`,
+        system: `You are a creative director. Propose three angles for a ${p.intake.length}s motion-graphics ad that are GENUINELY different from each other — different emotional route, different structure, different look. Hooks must be built only from the facts listed (no invented numbers), and must be about this brand: a client's or partner's result is proof of the brand's work ("Slalom helped Siemens…"), never the hook by itself and never said as if it were the brand's own. Directions available:\n${Object.entries(DIRECTIONS).map(([k, d]: any) => `- ${k}: ${d.vibe}`).join('\n')}\nPick a different direction for each angle.${p.intake.request ? ' The customer wrote a brief: put the angle that follows it most faithfully FIRST (it will be made without asking), and make the other two real alternatives.' : ''}${skills}`,
         tool: ANGLE_TOOL,
         content: [{ type: 'text', text: `${briefBlock(p).trim() ? briefBlock(p).trim() + '\n\n' : ''}Product: ${p.intake.productName} — ${p.intake.oneLiner}\nAudience: ${p.intake.audience}\nGoal/CTA: ${p.intake.goal} / ${p.intake.cta}\nTone: ${p.intake.tone}\n\n${qa}\n\nFACTS\n${facts}` }],
       });
-      return (out.angles || []).slice(0, 3).map((a: any) => ({ id: 'a' + newId().slice(0, 5), title: a.title, hook: a.hook, why: a.why || '', preset: DIRECTIONS[a.preset] ? a.preset : 'signal', structure: a.structure || '' }));
-    } catch (e) { console.error('angles', e); }
+      const angles = (out.angles || []).slice(0, 3).map((a: any) => ({ id: 'a' + newId().slice(0, 5), title: a.title, hook: a.hook, why: a.why || '', preset: DIRECTIONS[a.preset] ? a.preset : 'signal', structure: a.structure || '' }));
+      if (!angles.length) throw new UserFacingError("I couldn't come up with angles for this one. Say “try again” and I'll have another go.", 'angles_empty', true);
+      return angles;
+    }
   }
-  const metric = p.facts.find((f) => f.approved && f.kind === 'metric');
-  const feat = p.facts.find((f) => f.approved && f.kind === 'feature');
-  const name = p.intake.productName || p.name;
-  return [
-    { id: 'a1', title: 'Lead with the number', hook: metric?.statement || `${name}, by the numbers.`, why: 'A real figure stops the scroll and earns trust in one beat.', preset: 'signal', structure: 'real number → what it means → reveal → proof on screen → CTA' },
-    { id: 'a2', title: 'Before and after', hook: `What changes when you use ${name}.`, why: 'The contrast makes the value obvious without a feature list.', preset: 'editorial', structure: 'the old way → the turn → the new way, shown in the product → CTA' },
-    { id: 'a3', title: 'Loud and fast', hook: feat?.statement || p.intake.oneLiner || `Meet ${name}.`, why: 'High-energy kinetic type for feeds where you have one second.', preset: 'brutal', structure: 'slammed phrases → reveal → three quick proofs → CTA' },
-  ];
 }
 
 // ───────────── 3. angle → direction → storyboard ─────────────
@@ -546,8 +581,12 @@ const DECIDE_TOOL = {
   input_schema: { type: 'object', required: ['reply', 'actions'], properties: {
     reply: { type: 'string', description: 'short, warm reply in plain language (1-2 sentences). Say what you are about to do.' },
     actions: { type: 'array', items: { type: 'object', required: ['do'], properties: {
-      do: { type: 'string', enum: ['revise_scene', 'restoryboard', 'set_length', 'set_brief', 'set_direction', 'propose_angles', 'render', 'delete_scene', 'set_layout', 'apply_template', 'match_brand', 'set_captions', 'set_caption_style', 'use_skill', 'drop_skill', 'list_skills', 'recast', 'ask', 'set_noise', 'none'] },
+      do: { type: 'string', enum: ['revise_scene', 'restoryboard', 'set_length', 'set_brief', 'set_direction', 'propose_angles', 'render', 'delete_scene', 'set_layout', 'apply_template', 'match_brand', 'set_captions', 'set_caption_style', 'use_skill', 'drop_skill', 'list_skills', 'recast', 'pronounce', 'ask', 'set_noise', 'none'] },
       noise: { type: 'string', enum: ['off', 'auto', 'strong'], description: 'for set_noise: how much background noise to remove from the speaker' },
+      word: { type: 'string', description: 'for pronounce: the word the voice says wrong, exactly as written in the script (e.g. "Slalom")' },
+      sayAs: { type: 'string', description: 'for pronounce: how to say it, respelled so a voice engine reads it right, one word, syllables joined by hyphens, stressed syllable in capitals (e.g. "SLAH-lum"). Your best respelling of what the user said, or your best guess when they did not say.' },
+      heard: { type: 'boolean', description: 'for pronounce: true ONLY when the user themselves said how it should sound (in this message or the answer to your question). false when sayAs is your guess: then they will be asked before anything is re-recorded.' },
+      options: { type: 'array', items: { type: 'string' }, description: 'for pronounce when heard is false: 2-3 likely respellings to offer them, the most likely first' },
       form: FORM_SPEC,
       skill: { type: 'string', description: 'for use_skill / drop_skill: the team skill name' },
       captionStyle: { type: 'string', enum: CAPTIONS, description: 'for set_caption_style: how the on-screen captions look' },
@@ -570,6 +609,28 @@ export function recentChat(p: Project, max = 12) {
   return msgs.length ? `Conversation so far (oldest first):\n${msgs.map(line).join('\n')}\n\n` : '';
 }
 
+/** They said a word sounds wrong but not how it should sound: ask them, with likely respellings to pick and a box to type their own. Nothing is re-recorded on a guess. */
+async function askPronunciation(pid: string, word: string, guesses: any[]) {
+  const opts = [...new Set(guesses.map((g) => String(g || '').trim().replace(/\s+/g, '-')).filter(Boolean))].slice(0, 3);
+  const form = normalizeForm({ title: `How should the voice say “${word}”?`, description: 'Pick the closest, or type it the way it sounds (stress in capitals). I\'ll re-record the voice with it; the captions keep the real word.', submit: 'Re-record the voice',
+    fields: [...(opts.length >= 2 ? [{ id: 'say', label: `How should the voice say ${word}`, type: 'choice', options: opts.map((o) => ({ value: o, label: o })), value: opts[0] }] : []),
+      { id: 'own', label: opts.length >= 2 ? 'Or type how it sounds' : `How should the voice say ${word}`, type: 'text', placeholder: opts[0] ? `e.g. ${opts[0]}` : 'e.g. SLAH-lum', value: opts.length >= 2 ? '' : opts[0] || '' }] });
+  await post(pid, { role: 'nick', text: `I don't want to guess how you say **${word}**.`, cards: form ? [{ ...form }] : [] });
+}
+
+/** A word the voice says wrong: the respelling is sent to the voice engine in place of the word (captions keep the real word), and the voice is recorded again. */
+async function fixPronunciation(pid: string, word: string, sayAs: string, jobId: string) {
+  const say = sayAs.trim().replace(/\s+/g, '-');
+  await updateProject(pid, (pp) => { pp.intake.pronounce = { ...(pp.intake.pronounce || {}), [word.trim()]: say }; pp.audioFile = undefined; pp.audioHash = undefined; });
+  const p = await getProject(pid);
+  if (!p.scenes.some((s) => s.vo?.text) || !config.elevenKey) { await post(pid, { role: 'nick', text: `Noted: the voice will say **${word}** as “${say}”. It applies the next time the voice is recorded.` }); return; }
+  const pr = await progress(pid, jobId, 'Fixing the pronunciation');
+  await pr.step(`Recording the voice again, saying ${word} as “${say}”`);
+  try { await voiceAll(pid, sublog(pr)); await pr.finish('Voice re-recorded'); }
+  catch (e: any) { await pr.fail(e.message); throw e; }
+  await post(pid, { role: 'nick', text: `Re-recorded the voice so it says **${word}** as “${say}”. The captions still read “${word}”. Play it on the right; if it's still not right, tell me how it should sound (“SLAH-lum, like slalom skiing”).`, replies: ['Render it'] });
+}
+
 async function interpret(pid: string, text: string, jobId: string) {
   const p = await getProject(pid);
   if (p.kind === 'talk') return interpretTalk(pid, text, jobId);
@@ -582,7 +643,7 @@ async function interpret(pid: string, text: string, jobId: string) {
     const skills = await skillBlock(pid, 'chat', p).catch(() => '');
     plan = await callTool<any>({
       model: config.model, maxTokens: 1500,
-      system: `You are Nick, the director inside TrueCut, a tool that turns real product sources into motion-graphics video ads. Map the user's message to actions. Never invent facts. If they ask for something general ("punchier", "more energy"), revise the relevant scenes or restoryboard with that instruction. Anything about the VOICE(S), narrator, accent, a second voice or the music/score → recast with their words as the instruction. Directions: ${Object.entries(DIRECTIONS).map(([k, d]: any) => `${k} (${d.label})`).join(', ')}. Caption styles (set_caption_style): ${Object.entries(CAPTION_STYLES).map(([k, d]) => `${k}: ${d}`).join('; ')}.${ASK_GUIDE}${skillsInfo}${skills}`,
+      system: `You are Nick, the director inside TrueCut, a tool that turns real product sources into motion-graphics video ads. Map the user's message to actions. Never invent facts. If they ask for something general ("punchier", "more energy"), revise the relevant scenes or restoryboard with that instruction. Anything about the VOICE(S), narrator, accent, a second voice or the music/score → recast with their words as the instruction. A word the voice SAYS wrong (\"the pronunciation of X is wrong\", \"it's pronounced …\", or their answer to \"How should the voice say X\") → pronounce, with word and sayAs, and heard=true only if they said how it sounds; if they did not, heard=false with your best guesses in options, and they will be asked. This changes what the voice engine is sent, not the cast. Never put a pronunciation into recast. Directions: ${Object.entries(DIRECTIONS).map(([k, d]: any) => `${k} (${d.label})`).join(', ')}. Caption styles (set_caption_style): ${Object.entries(CAPTION_STYLES).map(([k, d]) => `${k}: ${d}`).join('; ')}.${ASK_GUIDE}${skillsInfo}${skills}`,
       tool: DECIDE_TOOL,
       content: [{ type: 'text', text: `Stage: ${p.stage}. Direction: ${p.style?.preset}. Length target: ${p.intake.length}s.\nStoryboard:\n${p.scenes.map((s, i) => `${i + 1}. [${s.type}] ${s.vo?.text || ''}`).join('\n') || '(none yet)'}\n\n${recentChat(p)}User: ${text}` }],
     });
@@ -615,6 +676,8 @@ async function interpret(pid: string, text: string, jobId: string) {
       if (sc) { const pr = await progress(pid, jobId, `Revising scene ${ac.scene}`); await pr.step(ac.instruction); await reviseScene(pid, sc.id, ac.instruction); await pr.finish(`Scene ${ac.scene} revised`); changed = true; }
     }
     if (ac.do === 'recast') { await recast(pid, ac.instruction || text, jobId); }
+    if (ac.do === 'pronounce' && ac.word && ac.sayAs && ac.heard) { await fixPronunciation(pid, String(ac.word), String(ac.sayAs), jobId); return; }
+    if (ac.do === 'pronounce' && ac.word) { await askPronunciation(pid, String(ac.word), [ac.sayAs, ...(Array.isArray(ac.options) ? ac.options : [])]); return; }
     if (ac.do === 'render') { await render(pid, ac.formats, jobId); return; }
   }
   if (ask) { await post(pid, { role: 'nick', text: '', cards: [{ ...ask }] }); return; }

@@ -23,6 +23,10 @@ const server = port ? http.createServer(async (req, res) => {
 
 const w = await startWorker();
 ready = true;
+// The worker does the writing, voice and render, so it needs the keys itself: web's variables don't reach it.
+// Without them it can still use a workspace's own keys (Settings → API keys); say so loudly at start.
+for (const [name, what] of [['ANTHROPIC_API_KEY', 'Claude'], ['ELEVENLABS_API_KEY', 'ElevenLabs']] as const)
+  if (!env(name)) console.warn(`[worker] WARNING: ${name} is not set on this worker. Only workspaces with their own ${what} key (Settings → API keys) can make videos; others will be told a key is missing.`);
 
 let stopping = false;
 async function shutdown(sig: string) {

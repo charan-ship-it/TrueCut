@@ -13,3 +13,24 @@ describe.skipIf(!dbReady)('Nick turns', () => {
     expect((await getProject(p.id)).chat.filter((m) => m.role === 'user')).toHaveLength(1);
   });
 });
+
+describe.skipIf(!dbReady)('no Claude key', () => {
+  afterAll(() => closeDb());
+  it('stops and says so instead of making a template video, and remembers where it stopped', async () => {
+    const { config } = await import('@truecut/config');
+    const saved = process.env.ANTHROPIC_API_KEY; process.env.ANTHROPIC_API_KEY = '';
+    try {
+      expect(config.anthropicKey).toBe('');
+      const p = await createProject('No key');
+      await startTurn(p.id, { type: 'message', text: 'https://example.com' });
+      const until = Date.now() + 15000; let q = await getProject(p.id);
+      while (q.agentBusy && Date.now() < until) { await new Promise((r) => setTimeout(r, 100)); q = await getProject(p.id); }
+      const last = q.chat[q.chat.length - 1];
+      expect(last.role).toBe('nick');
+      expect(last.text).toMatch(/without a Claude key/);
+      expect(q.blockedAction).toMatchObject({ type: 'message', text: 'https://example.com' });
+      expect(q.sources).toHaveLength(0); // nothing was read or made with templates
+      expect(q.scenes).toHaveLength(0);
+    } finally { process.env.ANTHROPIC_API_KEY = saved; }
+  });
+});

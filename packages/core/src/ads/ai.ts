@@ -52,6 +52,7 @@ Creative rules (non-negotiable):
 4. Show, don't list features: each "how it works" scene shows ONE real artefact (a record, a document, a screen region) from the sources/visuals.
 5. Use the real visuals by id. Prefer screenshots for card/document/headline backplates and screen zooms. Never reference a visual id that is not listed.
 6b. People & permission: never present placeholder, sample or mock data (names like "Sarah Chen", "Acme", lorem ipsum, fixture records) as real. Do not show real third-party people's names or quotes (clients, prospects, customers) unless the customer's answers explicitly grant permission — the brand's own team and founders are fine.
+6c. Whose result is it: the video is about the BRAND. A client's or partner's achievement on the brand's site ("Siemens activated AI for 30,000 developers") is proof of the brand's work, so say it as that ("Slalom helped Siemens bring AI to 30,000 developers"), and only when the source supports the brand's part in it. Never open the film on another company's headline, and never say a client's result as if it were the brand's own or as a free-standing fact.
 6. Respect the brand: use the customer's product name, CTA and tone. Do not promise capabilities flagged as risks or not in the facts.
 7. Pacing — HARD LIMIT: the narrator reads ~2.4 words/second and every scene has a minimum on-screen time (~2.5-3.5s), so total spoken words across ALL scenes must be ≤ 2.0 × target seconds (30s → ≤ 60 words, 15s → ≤ 30, 45s → ≤ 90), and the scene count is capped: 15s → 4 scenes (5 at most), 30s → 7-8 scenes, 45s → 10-11 scenes, 60s → 13-14. Most lines are 4-9 words; some scenes can be silent (vo: \"\").
 8. "status" (optional) is a 2-5 word live status line shown in the HUD after the reveal, e.g. "Scoring 457 ideas".
@@ -102,7 +103,7 @@ const ANALYZE_TOOL = {
     type: 'object', required: ['product', 'facts', 'visuals', 'questions'],
     properties: {
       product: { type: 'object', properties: {
-        name: { type: 'string' }, company: { type: 'string' }, oneLiner: { type: 'string' }, category: { type: 'string' },
+        name: { type: 'string', description: 'the product or brand name exactly as people say it, e.g. "Slalom" or "Scribe": no description, no brackets' }, company: { type: 'string', description: 'the company name only' }, oneLiner: { type: 'string' }, category: { type: 'string' },
         audience: { type: 'string' }, problem: { type: 'string' }, howItWorks: { type: 'array', items: { type: 'string' } },
         differentiator: { type: 'string' }, suggestedAccent: { type: 'string', description: 'hex brand colour if evident' },
         tone: { type: 'string' }, risks: { type: 'array', items: { type: 'string' }, description: 'claims that look unverified, outdated or roadmap-only' } } },
@@ -127,7 +128,8 @@ export async function analyze(pid: string, log: Log) {
   const text = corpus(p);
   if (!text.trim() && !p.visuals.length) throw new Error('Add at least one source first.');
   let out: any;
-  if (config.anthropicKey) {
+  if (!config.anthropicKey) throw new MissingKey('anthropic', 'Reading your sources');
+  {
     log('Reading sources with Claude…', 15);
     const imgs = await imageBlocks(p);
     out = await callTool<any>({
@@ -137,9 +139,6 @@ export async function analyze(pid: string, log: Log) {
       content: [{ type: 'text', text: `${p.intake.request ? `KNOWN FROM THE BRIEF (do not ask again): ${JSON.stringify(knownFromBrief(p))}\n\n` : ''}Project: ${p.name}\nVisual ids available: ${p.visuals.map((v) => `${v.id} (${v.kind}, ${v.origin})`).join('; ') || 'none'}\n\nSOURCES:\n${text}` }, ...imgs,
         { type: 'text', text: 'Now call record_analysis. Facts: atomic, quote verbatim. Include metrics shown in screenshots as facts too, with quote = the exact text visible in the screenshot and where = the visual id.' }],
     });
-  } else {
-    log('No Anthropic API key (Settings → API keys): using the rule-based extractor', 15);
-    out = heuristicAnalysis(p, text);
   }
   log('Checking every fact against the sources…', 80);
   await updateProject(pid, (pp) => {
@@ -158,8 +157,8 @@ export async function analyze(pid: string, log: Log) {
     const answered = new Map(pp.questions.map((q) => [q.question, q.answer]));
     pp.questions = (out.questions || []).map((q: any): Question => ({ id: 'q' + newId().slice(0, 5), question: q.question, why: q.why || '', suggested: q.suggested || '', answer: answered.get(q.question) || '' }));
     const i = pp.intake; const pr = out.product || {};
-    if (!i.productName && pr.name) i.productName = pr.name;
-    if (!i.brandName && (pr.company || pr.name)) i.brandName = pr.company || pr.name;
+    if (!i.productName && pr.name) i.productName = shortName(pr.name);
+    if (!i.brandName && (pr.company || pr.name)) i.brandName = shortName(pr.company || pr.name);
     if (!i.oneLiner && pr.oneLiner) i.oneLiner = pr.oneLiner;
     if (!i.audience && pr.audience) i.audience = pr.audience;
     const meta = pp.sources.find((s) => s.meta?.brandColor || s.meta?.themeColor)?.meta;
@@ -172,25 +171,10 @@ export async function analyze(pid: string, log: Log) {
   log(`Found ${fin.facts.length} facts (${fin.facts.filter((f) => f.status === 'verified').length} verified word-for-word, ${fin.facts.filter((f) => !f.approved).length} held back for review) and ${fin.questions.length} questions`, 100);
 }
 
-function heuristicAnalysis(p: Project, text: string) {
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => s.length > 20 && s.length < 220);
-  const isDate = (s: string) => /\b(19|20)\d{2}\b|\d{4}-\d{2}-\d{2}/.test(s);
-  const metric = sentences.filter((s) => numbersIn(s).length && !/^##/.test(s) && !isDate(s) && !/[*_#`|]/.test(s)).slice(0, 20);
-  const feats = sentences.filter((s) => /\b(automatically|helps|lets you|turns|generates|connect|integrat|in minutes|without)\b/i.test(s)).slice(0, 12);
-  const site = p.sources.find((s) => s.meta?.siteName || s.meta?.title)?.meta || {};
-  const lead = text.replace(/=====[^\n]*=====/g, '').trim().match(/^([A-Z][\w-]+(?: [A-Z][\w-]+){0,2})\b/);
-  const guess = site.siteName || (lead && !/^(The|We|Our|This|It|A|An|In)$/.test(lead[1]) ? lead[1] : '') || (/^Untitled/.test(p.name) ? '' : p.name);
-  return {
-    product: { name: guess, oneLiner: site.description || '', audience: '', risks: [] },
-    facts: [...metric.map((s) => ({ statement: s, value: numbersIn(s)[0] || null, kind: 'metric', quote: s })), ...feats.map((s) => ({ statement: s, kind: 'feature', quote: s }))],
-    visuals: p.visuals.map((v) => ({ id: v.id, description: `${v.kind} from ${v.origin}` })),
-    questions: [
-      { question: 'Who exactly is this video for (role, company size)?', why: 'Sets the hook and the language.', suggested: '' },
-      { question: 'What should viewers do after watching?', why: 'Becomes the call-to-action.', suggested: 'Book a demo' },
-      { question: 'Which single result or number are you proudest of that we may show?', why: 'A real number makes the strongest hook.', suggested: '' },
-      { question: 'Anything we must not say or show?', why: 'Avoids legal/brand issues.', suggested: '' },
-    ],
-  };
+/** The name as people say it: "Slalom (AI transformation, legacy modernization …)" → "Slalom". A description in brackets or after a dash is not part of a name. */
+export function shortName(n: string): string {
+  const s = String(n || '').replace(/\s*[([].*$/, '').split(/\s+[—–|:-]\s+/)[0].trim();
+  return (s || String(n || '').trim()).slice(0, 48);
 }
 
 // ───────────────────────── storyboard ─────────────────────────
@@ -246,7 +230,8 @@ ${vis || '—'}`;
 export async function storyboard(pid: string, log: Log, phase: 'all' | 'write' | 'draw' = 'all') {
   const p = await getProject(pid);
   let out: any = { scenes: p.scenes };
-  if (phase !== 'draw') if (config.anthropicKey) {
+  if (phase !== 'draw' && !config.anthropicKey) throw new MissingKey('anthropic', 'Writing the storyboard');
+  if (phase !== 'draw') {
     const picked = await chooseSkills(pid).catch(() => null);
     if (picked) log(`Following your team's skills: ${picked.names.join(', ')}`, 18);
     const skills = (await skillBlock(pid, 'storyboard').catch(() => '')) + brandBlock(p);
@@ -257,9 +242,6 @@ export async function storyboard(pid: string, log: Log, phase: 'all' | 'write' |
       tool: storyTool(),
       content: [{ type: 'text', text: storyContext(p) + '\n\nWrite the storyboard now via record_storyboard.' }],
     });
-  } else {
-    log('No Anthropic API key (Settings → API keys): building a template storyboard from the facts', 20);
-    out = templateStoryboard(p);
   }
   if (phase !== 'draw') {
     log('Validating scenes…', 85);
@@ -338,20 +320,6 @@ export function normalizeScene(p: Project, s: any): Scene {
 
 export function splitLines(t: string, max = 20) {
   return t.split(/\s+/).filter(Boolean).reduce((acc: string[], w) => { const l = acc[acc.length - 1]; if (l && (l + ' ' + w).length <= max) acc[acc.length - 1] = l + ' ' + w; else acc.push(w); return acc; }, []).slice(0, 3);
-}
-
-function templateStoryboard(p: Project) {
-  const i = p.intake; const facts = p.facts.filter((f) => f.approved);
-  const metric = facts.find((f) => f.kind === 'metric' && Number.isFinite(Number(String(f.value).replace(/[,%]/g, ''))));
-  const shots = p.visuals.filter((v) => v.use && v.kind === 'screenshot');
-  const feats = facts.filter((f) => f.kind === 'feature').slice(0, 2);
-  const scenes: any[] = [];
-  if (metric) scenes.push({ type: 'stat', vo: metric.statement.slice(0, 90), props: { kicker: i.brandName, value: Math.round(Number(String(metric.value).replace(/[,%]/g, ''))), label: metric.statement.slice(0, 40), source: metric.where || '' }, facts: [metric.id] });
-  scenes.push({ type: 'headline', vo: i.oneLiner || `${i.productName} changes how you work.`, props: { lines: (i.oneLiner || i.productName).split(' ').reduce((acc: string[], w) => { const l = acc[acc.length - 1]; if (l && (l + ' ' + w).length <= 20) acc[acc.length - 1] = l + ' ' + w; else acc.push(w); return acc; }, []).slice(0, 3), image: shots[0]?.id } });
-  scenes.push({ type: 'reveal', vo: `Meet ${i.productName}.`, props: { image: i.avatarVisual || i.logoVisual || undefined, title: `Meet ${i.productName}.`, highlight: `${i.productName}.`, subtitle: (i.oneLiner || '').slice(0, 34), orbit: feats.map((f) => f.statement.slice(0, 28)) } });
-  shots.slice(0, 3).forEach((v, k) => scenes.push({ type: 'screen', vo: feats[k]?.statement.slice(0, 80) || `See it in action.`, props: { image: v.id, kicker: i.productName, title: (feats[k]?.statement || v.description || '').slice(0, 34), focus: v.focus || null, callout: (v.description || '').slice(0, 40) }, facts: feats[k] ? [feats[k].id] : [] }));
-  scenes.push({ type: 'end', vo: `${i.productName}. ${i.cta}.`, props: { image: i.avatarVisual || i.logoVisual || undefined, wordmark: i.productName, tagline: (i.oneLiner || '').slice(0, 40), cta: i.cta, url: i.ctaUrl, byline: i.byline } });
-  return { brief: { title: `${i.productName} — ${i.length}s ad`, concept: 'Template storyboard (no AI key configured).', hook: scenes[0].vo }, scenes };
 }
 
 // ───────────────────────── revise one scene ─────────────────────────

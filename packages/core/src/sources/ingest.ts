@@ -36,7 +36,7 @@ async function dismissBanners(page: Page) {
 }
 
 // Plain-JS string so no bundler helpers (e.g. tsx's __name) leak into the page context.
-const EXTRACT_JS = `(() => {
+export const EXTRACT_JS = `(() => {
   const meta = (n) => (document.querySelector('meta[name="' + n + '"],meta[property="' + n + '"]') || {}).content || '';
   const abs = (u) => { try { return new URL(u, location.href).href; } catch (e) { return ''; } };
   const links = [...document.querySelectorAll('a[href]')].map((a) => ({ href: abs(a.getAttribute('href') || ''), text: (a.textContent || '').trim().slice(0, 60) }))
@@ -67,10 +67,10 @@ const EXTRACT_JS = `(() => {
   const look = { bg: bodyS ? bodyS.backgroundColor : '', ink: bodyS ? bodyS.color : '', bodyFont: bodyS ? bodyS.fontFamily.slice(0, 90) : '', headFont: h1S ? h1S.fontFamily.slice(0, 90) : '', headWeight: h1S ? h1S.fontWeight : '', headCase: h1S ? h1S.textTransform : '', btnBg: btnS ? btnS.backgroundColor : '', btnRadius: btnS ? btnS.borderRadius : '', cardRadius: cardS ? cardS.borderRadius : '' };
   // the brand's colours by how much they are used (text and surfaces of visible elements), and its type scale
   const pal = {};
-  for (const el of [...document.querySelectorAll('body *')].slice(0, 2500)) {
+  for (const el of [...document.querySelectorAll('body, body *')].slice(0, 2500)) {
     const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue; const c = getComputedStyle(el);
     for (const [v, wgt] of [[c.backgroundColor, Math.min(50, (r.width * r.height) / 20000)], [c.color, el.childNodes.length && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) ? 1 : 0]]) {
-      const m = String(v).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/); if (!m || (m[4] && +m[4] < 0.5) || !wgt) continue;
+      const m = String(v).match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?/); if (!m || (m[4] && +m[4] < 0.5) || !wgt) continue;
       const hex = '#' + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join(''); pal[hex] = (pal[hex] || 0) + wgt;
     }
   }

@@ -556,9 +556,11 @@ async function directorChat(pid: string, text: string, found: Attachment[], jobI
   if (found.length) await gather(pid, found, pr);
   await pr.step('Thinking about what you said');
   // what Claude does (reading, recording, writing, reviewing) is a step; what it thinks is the step's detail
-  const log: Log = (m) => { if (!/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding )/.test(m)) void pr.say(m); if (/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding )/.test(m)) void pr.step(m); else void pr.detail(m); };
+  const log: Log = (m) => { if (!/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding )/.test(m)) void pr.say(m); if (/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding |Using skills)/.test(m)) void pr.step(m); else void pr.detail(m); };
   const end = await directorTurn(pid, log, text);
   await pr.finish(end.kind === 'finished' ? 'Film ready' : end.kind === 'asked' ? 'A question for you' : 'Done');
+  // the list shows where the video stands: waiting on their answer, or made and ready to render
+  if (end.kind !== 'replied') await updateProject(pid, (pp) => { pp.stage = end.kind === 'asked' && !pp.film?.html ? 'questions' : pp.film?.html ? 'render' : pp.stage; });
   const q = await getProject(pid);
   if (end.kind === 'finished') {
     const short = (end.message.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+/g) || [end.message]).slice(0, 4).join('').trim();

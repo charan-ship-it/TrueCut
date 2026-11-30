@@ -14,6 +14,8 @@ const tc = (x: number) => `${String(Math.floor(x / 60)).padStart(2, '0')}:${(x %
 export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, onRender, busy }: { p: Project; comp: any; lay: any; style?: any; bindSeek: (f: (t: number) => void) => void; issues: any[]; onRender: () => void; busy: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [fmt, setFmt] = useState<string>(p.kind === 'talk' && p.intake.formats.includes('9x16') ? '9x16' : p.intake.formats[0] || '4x5');
+  // a film is made in one frame format (Claude sets it from what the person asked): the monitor follows it when it changes
+  useEffect(() => { const f = p.film?.format; if (f && DIMS[f]) { want.current = false; setFmt(f); setPlaying(false); } }, [p.film?.format]); // eslint-disable-line
   const [t, setT] = useState(1.6);
   const [playing, setPlaying] = useState(false);
   const c = useMemo(() => (style ? { ...comp, style } : comp), [comp, style]);

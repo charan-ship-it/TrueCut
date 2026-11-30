@@ -28,6 +28,8 @@ import { briefBlock } from '../director/brief';
 import { brandBlock } from '../brand/language';
 import { slog } from '../system/log';
 import { filmAudio } from './audio';
+import { projectSkills, toggleSkill, useBuiltins, skillBlock, slugify } from '../skills/skills';
+import { BUILTIN_SKILLS } from '../skills/builtin';
 import { listLibrary } from '@truecut/db';
 import { attachToProject } from '../library/library';
 import { readLibraryFile } from '@truecut/storage';
@@ -81,6 +83,7 @@ const TOOLS: any[] = [
   { name: 'reply', description: 'Answer the person without making or changing the film (they asked a question, said thanks, or there is nothing to do). Ends your turn.', input_schema: { type: 'object', required: ['message'], properties: { message: { type: 'string' } } } },
   { name: 'settings', description: 'Set the video\'s title (shown in their list; name it after the company or product, e.g. "Slalom video"), its target length in seconds, and its frame format, from what they said.', input_schema: { type: 'object', properties: { title: { type: 'string' }, length: { type: 'number' }, format: { type: 'string', enum: ['4x5', '9x16', '1x1'] } } } },
   { name: 'read_page', description: 'Read a public web page (rendered, as text, with its links). Use it to follow links from the sources to the real proof: reports, customer stories, product pages. Returns up to ~12,000 characters.', input_schema: { type: 'object', required: ['url'], properties: { url: { type: 'string' } } } },
+  { name: 'skills', description: 'Team skills are saved instructions for work like this (ad structures, house style, voice). Switch skills on or off for this video by name (built-in ones are added to the team the first time). Returns the full text of every skill now on: follow it. Use it when the person asks for a skill, a format or a style the skills cover.', input_schema: { type: 'object', properties: { use: { type: 'array', items: { type: 'string' } }, drop: { type: 'array', items: { type: 'string' } } } } },
   { name: 'library', description: 'Search the team Library: product screenshots and captures the team saved. Use it when the person refers to something in the Library, or to find real screens of the product. Returns matching items with thumbnails.', input_schema: { type: 'object', properties: { query: { type: 'string', description: 'product, site or words to look for; empty lists the newest' } } } },
   { name: 'use_library', description: 'Add Library items to this video\'s assets so the film can show them. Returns the asset names to use.', input_schema: { type: 'object', required: ['ids'], properties: { ids: { type: 'array', items: { type: 'string' } } } } },
   { name: 'record_voice', description: 'Record the voice-over for the script, line by line, and return the real timings (start/end of each line and word, in film seconds). Call it again to change the script; the film should be (re)timed to what it returns.', input_schema: { type: 'object', required: ['lines'], properties: {
@@ -226,6 +229,10 @@ async function context(p: Project, voices: any[], said: string) {
   parts.push(`THIS VIDEO'S ASSETS (use by name)\n${vis || '(none yet: use the Library, ask for a logo if you need one, or set the name in type; never draw a logo)'}`);
   parts.push(`FONTS AVAILABLE: ${Object.entries(FONTS).map(([fam, d]: any) => `${fam} (${d.files.map((x: any) => (x[2] ? `${x[0]}-${x[2]}` : x[0]) + (x[3] ? ' italic' : '')).join('/')})`).join(', ')}`);
   parts.push(`VOICES: ${voices.slice(0, 30).map((v: any) => `${v.id} ${v.name} (${Object.values(v.labels || {}).join(', ')})`).join('; ') || '(default)'}\nCurrent voice: ${cast}${i.voiceNote ? ` · they asked for: ${i.voiceNote}` : ''}`);
+  const sk = await projectSkills(p.id).catch(() => ({ on: [] as any[], available: [] as any[] }));
+  const have = new Set([...sk.on, ...sk.available].map((x: any) => x.name));
+  const builtins = BUILTIN_SKILLS.filter((b) => b.group === 'ads' && !have.has(b.name));
+  parts.push(`TEAM SKILLS\nOn for this video: ${sk.on.map((x: any) => x.name).join(', ') || 'none'}\nAvailable: ${[...sk.available.map((x: any) => `${x.name} (${String(x.description || '').slice(0, 110)})`), ...builtins.map((b) => `${b.name} (${b.description.slice(0, 110)})`)].join('; ') || 'none'}${sk.on.length ? await skillBlock(p.id, 'storyboard', p).catch(() => '') : ''}`);
   if (run0Read(f).length) parts.push(`PAGES YOU ALREADY READ: ${run0Read(f).join(', ')}`);
   const src = corpus(p);
   parts.push(src.trim() ? `SOURCES (read for you; links under each page)\n${src.slice(0, f.html ? 30000 : 60000)}` : 'SOURCES: none yet.');
@@ -271,6 +278,14 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
     });
     note(run, 'settings', JSON.stringify({ title, length: len || undefined, format: fmt }));
     return text(`Set${title ? ` title “${title}”` : ''}${len ? ` · ${Math.round(len)}s` : ''}${fmt ? ` · ${fmt}` : ''}.`);
+  }
+  if (name === 'skills') {
+    const used: string[] = []; const missing: string[] = [];
+    for (const n of (a.use || []).map(String)) { const hit = await toggleSkill(pid, n, true).catch(() => null); if (hit) used.push(hit.name); else { const b = BUILTIN_SKILLS.find((x) => x.name === slugify(n) || x.id === slugify(n)); const got = b ? await useBuiltins(pid, [b.id]).catch(() => []) : []; if (got.length) used.push(...got); else missing.push(n); } }
+    for (const n of (a.drop || []).map(String)) await toggleSkill(pid, n, false).catch(() => null);
+    const block = await skillBlock(pid, 'storyboard').catch(() => '');
+    run.log(`Using skills${used.length ? ': ' + used.join(', ') : ''}`); note(run, 'skills', JSON.stringify({ use: used, drop: a.drop || [], missing }));
+    return text(`${used.length ? `On: ${used.join(', ')}. ` : ''}${missing.length ? `No skill called ${missing.join(', ')} (see the list you were given). ` : ''}${block ? `Skills now on, follow them:${block}` : 'No skills are on.'}`, !used.length && !!missing.length);
   }
   if (name === 'library') return libraryTool(run, String(a.query || ''));
   if (name === 'use_library') {

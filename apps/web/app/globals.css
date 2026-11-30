@@ -251,6 +251,8 @@ video{width:100%;border-radius:var(--rs);background:#000;display:block}
 .ccard .hd h3{font-size:13.5px}
 .ccard .bd{padding:14px}
 .steps2{display:flex;flex-direction:column;gap:2px;padding:10px 12px}
+.upd{padding:2px 2px 8px 30px;font-size:13px;line-height:1.45;animation:rise .25s ease-out}
+.upd-log{padding:0 2px 8px 30px;font-size:12.5px;line-height:1.5;color:var(--mu);display:flex;flex-direction:column;gap:3px}
 .step2{display:grid;grid-template-columns:18px 1fr;gap:10px;align-items:start;padding:5px 2px}
 .step2 .ic{width:16px;height:16px;margin-top:2px;display:grid;place-items:center}
 .step2 .ok{width:16px;height:16px;border-radius:50%;background:var(--goodt);color:var(--good);display:grid;place-items:center;font-size:10px}

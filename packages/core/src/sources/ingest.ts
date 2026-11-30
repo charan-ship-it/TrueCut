@@ -65,12 +65,24 @@ const EXTRACT_JS = `(() => {
   const cs = (el) => (el ? getComputedStyle(el) : null);
   const bodyS = cs(document.body), h1S = cs(document.querySelector('h1')), btnS = cs(document.querySelector('button, a[class*="btn" i], a[class*="button" i]')), cardS = cs(document.querySelector('[class*="card" i]'));
   const look = { bg: bodyS ? bodyS.backgroundColor : '', ink: bodyS ? bodyS.color : '', bodyFont: bodyS ? bodyS.fontFamily.slice(0, 90) : '', headFont: h1S ? h1S.fontFamily.slice(0, 90) : '', headWeight: h1S ? h1S.fontWeight : '', headCase: h1S ? h1S.textTransform : '', btnBg: btnS ? btnS.backgroundColor : '', btnRadius: btnS ? btnS.borderRadius : '', cardRadius: cardS ? cardS.borderRadius : '' };
+  // the brand's colours by how much they are used (text and surfaces of visible elements), and its type scale
+  const pal = {};
+  for (const el of [...document.querySelectorAll('body *')].slice(0, 2500)) {
+    const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue; const c = getComputedStyle(el);
+    for (const [v, wgt] of [[c.backgroundColor, Math.min(50, (r.width * r.height) / 20000)], [c.color, el.childNodes.length && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) ? 1 : 0]]) {
+      const m = String(v).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/); if (!m || (m[4] && +m[4] < 0.5) || !wgt) continue;
+      const hex = '#' + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join(''); pal[hex] = (pal[hex] || 0) + wgt;
+    }
+  }
+  const palette = Object.entries(pal).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([h]) => h);
+  const size = (sel) => { const e = document.querySelector(sel); if (!e) return ''; const c = getComputedStyle(e); return c.fontSize + ' ' + c.fontWeight; };
+  look.h1 = size('h1'); look.h2 = size('h2'); look.body = size('p');
   const heads = [...document.querySelectorAll('h1,h2,h3')].map((h) => (h.textContent || '').trim()).filter(Boolean).slice(0, 40);
   return { title: document.title, description: meta('description') || meta('og:description'), siteName: meta('og:site_name'),
-    themeColor: meta('theme-color'), ogImage: abs(meta('og:image')), logos, svgLogo, brandColor, look, heads,
+    themeColor: meta('theme-color'), ogImage: abs(meta('og:image')), logos, svgLogo, brandColor, look, palette, heads,
     text: ((document.body && document.body.innerText) || '').slice(0, 30000), links, height: document.documentElement.scrollHeight };
 })()`;
-type Extracted = { title: string; description: string; siteName: string; themeColor: string; ogImage: string; logos: string[]; svgLogo: string; brandColor: string; look: Record<string, string>; heads: string[]; text: string; links: { href: string; text: string }[]; height: number };
+type Extracted = { title: string; description: string; siteName: string; themeColor: string; ogImage: string; logos: string[]; svgLogo: string; brandColor: string; look: Record<string, string>; palette: string[]; heads: string[]; text: string; links: { href: string; text: string }[]; height: number };
 async function extract(page: Page): Promise<Extracted> { return page.evaluate(EXTRACT_JS) as Promise<Extracted>; }
 
 /** An SVG logo drawn to a transparent PNG, 1000px wide, with its scripts and event handlers removed first. */
@@ -108,7 +120,7 @@ export async function ingestUrl(pid: string, sid: string, url: string, log: Log,
       const ex = await extract(page);
       pages.push({ url: page.url(), title: ex.title });
       if (pages.length === 1) {
-        meta = { siteName: ex.siteName, title: ex.title, description: ex.description, themeColor: ex.themeColor, brandColor: ex.brandColor, look: ex.look, origin: new URL(page.url()).origin };
+        meta = { siteName: ex.siteName, title: ex.title, description: ex.description, themeColor: ex.themeColor, brandColor: ex.brandColor, look: ex.look, palette: ex.palette, origin: new URL(page.url()).origin };
         const ranked = ex.links.map((l) => ({ ...l, score: PRIORITY.findIndex((k) => (l.href + ' ' + l.text).toLowerCase().includes(k)) }))
           .filter((l) => l.score >= 0).sort((a, b) => a.score - b.score);
         for (const l of ranked) if (!queue.includes(l.href)) queue.push(l.href);
@@ -132,7 +144,9 @@ export async function ingestUrl(pid: string, sid: string, url: string, log: Log,
         }
         if (ex.svgLogo) { const id = 'v' + newId().slice(0, 7); const file = `assets/${id}.svg`; writeAtomic(projectPath(pid, file), ex.svgLogo); meta.svgLogo = file; }
       }
-      text += `\n\n## PAGE ${page.url()}\nTitle: ${ex.title}\n${ex.description ? 'Description: ' + ex.description + '\n' : ''}Headings: ${ex.heads.join(' | ')}\n\n${clean(ex.text)}`;
+      // the links on the page, so whoever reads this can follow them to the proof (a report, a customer story)
+      const links = [...new Map(ex.links.filter((l) => l.text && l.text.length > 2).map((l) => [l.href, l])).values()].slice(0, 45);
+      text += `\n\n## PAGE ${page.url()}\nTitle: ${ex.title}\n${ex.description ? 'Description: ' + ex.description + '\n' : ''}Headings: ${ex.heads.join(' | ')}\n\n${clean(ex.text)}${links.length ? `\n\nLINKS ON THIS PAGE:\n${links.map((l) => `${l.text} → ${l.href}`).join('\n')}` : ''}`;
       // real screenshots: viewport-sized frames down the page
       const shots = Math.min(4, Math.max(1, Math.ceil(ex.height / 900)));
       for (let k = 0; k < shots; k++) {

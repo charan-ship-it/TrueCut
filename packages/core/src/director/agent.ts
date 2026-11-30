@@ -12,7 +12,7 @@ import { projectPath } from '@truecut/storage';
 import { addSource, ingestPath, ingestText, ingestUrl, ingestStoredUpload, pathsAllowed, PATHS_OFF } from '../sources/ingest';
 import { analyze, storyboard, reviseScene, callTool } from '../ads/ai';
 import { voiceAll } from '../audio/voice';
-import { makeFilm, filmEnabled, revoiceFilm } from '../film/film';
+import { directorTurn, filmEnabled, revoiceFilm } from '../film/film';
 import { buildAudio } from '../audio/soundtrack';
 import { renderProject } from '../render/render';
 import { castVoices } from '../ads/cast';
@@ -61,6 +61,7 @@ async function patchMsg(pid: string, id: string, fn: (m: ChatMsg) => void) { awa
 async function progress(pid: string, jobId: string, title: string) {
   const id = await post(pid, { role: 'nick', jobId, cards: [{ kind: 'progress', title, steps: [], done: false }] });
   let last = 0;
+  const t0 = Date.now();
   let chain: Promise<void> = Promise.resolve();
   const card = (fn: (c: any) => void) => {
     chain = chain.then(() => patchMsg(pid, id, (m) => { const c = m.cards.find((x: any) => x.kind === 'progress'); if (c) fn(c); })).catch((e) => console.error('[progress]', e?.message));
@@ -69,9 +70,11 @@ async function progress(pid: string, jobId: string, title: string) {
   return {
     id,
     step(label: string) { return card((c) => { for (const s of c.steps) if (s.state === 'run') s.state = 'ok'; c.steps.push({ label, state: 'run', detail: '' }); }); },
+    /** A short update in Claude's own voice ("Found the pricing page, reading it now"). Not throttled; the last few are kept in order. */
+    say(text: string) { const t = text.trim().slice(0, 200); if (!t) return Promise.resolve(); return card((c) => { const n = (c.updates ||= []); if (n[n.length - 1] !== t) n.push(t); if (n.length > 6) n.splice(0, n.length - 6); }); },
     detail(d: string) { const t = Date.now(); if (t - last < 500) return; last = t; void card((c) => { const s = c.steps[c.steps.length - 1]; if (s) s.detail = d; }); },
     fail(err: string) { return card((c) => { const s = c.steps[c.steps.length - 1]; if (s) { s.state = 'err'; s.detail = err; } }); },
-    finish(title?: string) { return card((c) => { for (const s of c.steps) if (s.state === 'run') s.state = 'ok'; c.done = true; if (title) c.title = title; }); },
+    finish(title?: string) { return card((c) => { for (const s of c.steps) if (s.state === 'run') s.state = 'ok'; c.done = true; c.took = Math.round((Date.now() - t0) / 1000); if (title) c.title = title; }); },
   };
 }
 type Prog = Awaited<ReturnType<typeof progress>>;
@@ -169,6 +172,11 @@ async function turnInner(pid: string, a: Action, jobId: string) {
   const atts = a.type === 'message' ? a.attachments || [] : [];
   const found = dedupeSources([...atts, ...detectSources(text)]);
   const p = await getProject(pid);
+  // New videos are made by Claude in conversation (see core/film): what they gave is read as evidence, then Claude asks, answers, makes or revises.
+  if (directorMode(p, found)) {
+    if (p.film?.html && /^\s*(render|export|download)\b/i.test(text)) return render(pid, undefined, jobId);
+    return directorChat(pid, text, found, jobId);
+  }
   // The first message may be a plain-language brief ("a 30-second vertical video announcing X… end on 'Try X'. Warm female voice"). It is read ONCE into the
   // intake the rest of this flow already runs on, and kept as a source so its claims are fact-checked like any other; then everything below is unchanged.
   if (a.type === 'message' && briefCandidate(p, text, found)) {
@@ -510,21 +518,56 @@ export function directionFrom(t: string): string | null {
   return null;
 }
 
-/** The film: Claude makes the whole video itself (research, one idea, script, voice, one composition, looking at its own frames). See core/film. */
-async function filmStory(pid: string, jobId: string, instruction?: string) {
-  const pr = await progress(pid, jobId, instruction ? 'Revising the film' : 'Making the film');
-  await pr.step(instruction ? `“${instruction.slice(0, 90)}”` : 'Reading the sources for the one idea and its proof');
-  // what Claude does (reading a page, recording, writing, looking) is a step; what it thinks is the step's detail
-  const log: Log = (m) => { if (/^(Reading |Recording |Writing the film|Revising the film|Looking at |Making the music|Mixing )/.test(m)) void pr.step(m); else void pr.detail(m); };
-  const { summary } = await makeFilm(pid, log, { instruction });
-  await pr.finish(instruction ? 'Film revised' : 'Film ready');
+const MEDIA = /\.(mp4|mov|m4v|webm|mkv|mp3|wav|m4a|aac|ogg|flac)$/i;
+/** A video Claude makes in conversation: any new ad that is not an old storyboard project and not a founder talk (a recording). */
+function directorMode(p: Project, found: Attachment[] = []) {
+  return filmEnabled() && p.kind !== 'talk' && !p.scenes.length && !p.talk?.media?.length && !found.some((f) => f.kind === 'upload' && MEDIA.test(f.label));
+}
+
+/** Read what they gave (links, files, folders) as evidence for Claude. Nothing is decided here. */
+async function gather(pid: string, items: Attachment[], pr: Prog) {
+  const before = await getProject(pid);
+  const seenVis = new Set(before.visuals.map((v) => v.id));
+  for (const it of items) {
+    try {
+      if (it.kind === 'upload') { const src = before.sources.find((x) => x.id === it.ref); if (src && src.status === 'pending' && !src.meta?.mediaFile) { await pr.step(`Reading ${it.label}`); await ingestStoredUpload(pid, it.ref); } continue; }
+      if (it.kind === 'text') continue; // what they typed is in the conversation itself
+      const already = (it.kind === 'url' || it.kind === 'path') && before.sources.find((x) => x.status === 'ready' && x.kind === it.kind && sourceKey({ kind: it.kind, label: '', ref: x.ref } as Attachment) === sourceKey(it));
+      if (already) continue;
+      const s = await addSource(pid, it.kind as any, it.ref, undefined);
+      try {
+        if (it.kind === 'url') { await pr.step(`Reading ${it.label}`); let u = it.ref.trim(); if (!/^https?:\/\//i.test(u)) u = 'https://' + u; await ingestUrl(pid, s.id, u, sublog(pr)); }
+        else if (it.kind === 'path' && !pathsAllowed()) throw new Error(PATHS_OFF);
+        else if (it.kind === 'path') { await pr.step(`Reading ${it.label}`); await ingestPath(pid, s.id, path.resolve(ROOT, it.ref.trim().replace(/^~(?=\/)/, process.env.HOME || '~')), sublog(pr)); }
+      } catch (e: any) { await updateProject(pid, (pp) => { const x = pp.sources.find((y) => y.id === s.id); if (x) { x.status = 'error'; x.error = e.message; } }); await pr.fail(`${it.label}: ${e.message}`); }
+    } catch (e: any) { await pr.fail(`${it.label}: ${e.message}`); }
+  }
+  // what the person uploaded is marked as theirs, and the brand's logo is the one the film uses
+  const uploads = new Set(items.filter((x) => x.kind === 'upload').map((x) => x.ref));
+  await updateProject(pid, (pp) => {
+    for (const v of pp.visuals) if (!seenVis.has(v.id) && v.sourceId && uploads.has(v.sourceId)) { v.origin = `upload: ${pp.sources.find((x) => x.id === v.sourceId)?.label || v.origin}`; v.use = true; }
+    if (!pp.intake.logoVisual) { const lg = pp.visuals.find((v) => v.kind === 'logo' && v.use); if (lg) pp.intake.logoVisual = lg.id; }
+  });
+}
+
+/** One turn of the conversation, run by Claude. Its question, answer or film is what the person sees. */
+async function directorChat(pid: string, text: string, found: Attachment[], jobId: string) {
+  const pr = await progress(pid, jobId, 'Working on it');
+  if (found.length) await gather(pid, found, pr);
+  await pr.step('Thinking about what you said');
+  // what Claude does (reading, recording, writing, reviewing) is a step; what it thinks is the step's detail
+  const log: Log = (m) => { if (!/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding )/.test(m)) void pr.say(m); if (/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding )/.test(m)) void pr.step(m); else void pr.detail(m); };
+  const end = await directorTurn(pid, log, text);
+  await pr.finish(end.kind === 'finished' ? 'Film ready' : end.kind === 'asked' ? 'A question for you' : 'Done');
   const q = await getProject(pid);
-  const short = (summary.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+/g) || [summary]).slice(0, 3).join('').trim();
-  await post(pid, { role: 'nick', text: `${short ? short + ' ' : ''}It's ${Math.round(q.film?.total || 0)} seconds, playing on the right with the voice and music.${instruction ? '' : ' Tell me what to change, or render it.'}`, replies: ['Render it', 'Make the opening punchier', 'Try a different voice'] });
+  if (end.kind === 'finished') {
+    const short = (end.message.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+/g) || [end.message]).slice(0, 4).join('').trim();
+    await post(pid, { role: 'nick', text: `${short ? short + ' ' : ''}It's ${Math.round(q.film?.total || 0)} seconds, playing on the right with the voice and music. Tell me what to change, or render it.`, replies: ['Render it'] });
+  } else await post(pid, { role: 'nick', text: end.message, replies: end.options || [] });
 }
 
 async function writeStory(pid: string, jobId: string) {
-  if (filmEnabled()) return filmStory(pid, jobId);
+  if (filmEnabled() && (await getProject(pid)).kind !== 'talk') return directorChat(pid, 'Make the film from what we have.', [], jobId);
   const pr = await progress(pid, jobId, 'Writing the storyboard');
   await pr.step('Writing scenes from your verified facts');
   await storyboard(pid, sublog(pr), 'write'); // every scene laid out and playing in the preview; the drawings follow
@@ -690,7 +733,7 @@ async function interpret(pid: string, text: string, jobId: string) {
   // a film is revised as a whole by Claude with what they said; only rendering, pronunciation, questions and skills are handled here
   const KEEP = ['render', 'pronounce', 'ask', 'use_skill', 'drop_skill', 'list_skills', 'none'];
   if (p.film?.html && filmEnabled()) {
-    if ((plan.actions || []).some((a: any) => !KEEP.includes(a.do))) return filmStory(pid, jobId, text);
+    if ((plan.actions || []).some((a: any) => !KEEP.includes(a.do))) return directorChat(pid, text, [], jobId);
   }
   let restory = false; let changed = false; let ask = null as ReturnType<typeof normalizeForm>;
   for (const ac of plan.actions || []) {

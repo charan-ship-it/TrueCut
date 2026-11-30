@@ -52,11 +52,13 @@ const isLatestOfKind = (chat: ChatMsg[], msgId: string, kind: string) => { const
 function Progress({ c }: P) {
   const [open, setOpen] = useState(false);
   const steps = c.steps || [];
-  if (c.done && !open) return <button className="chip" onClick={() => setOpen(true)} style={{ alignSelf: 'flex-start' }}><span style={{ color: 'var(--good)' }}><I.check size={13} /></span>{c.title}<span className="dim">· {steps.length} step{steps.length === 1 ? '' : 's'}</span></button>;
+  if (c.done && !open) return <button className="chip" onClick={() => setOpen(true)} style={{ alignSelf: 'flex-start' }}><span style={{ color: 'var(--good)' }}><I.check size={13} /></span>{c.title}<span className="dim">· {c.took ? `worked for ${c.took >= 60 ? `${Math.floor(c.took / 60)}m ${c.took % 60}s` : `${c.took}s`} · ` : ''}{steps.length} step{steps.length === 1 ? '' : 's'}</span></button>;
   return (
     <div className="ccard" style={{ maxWidth: 560 }}>
       <div className="steps2">
         <div className="row" style={{ padding: '2px 2px 6px' }}>{!c.done && <span className="spin" />}<span className={c.done ? '' : 'shimmer'} style={{ fontWeight: 500 }}>{c.title}</span><span className="grow" />{c.done && <button className="btn ghost sm" onClick={() => setOpen(false)}>Hide</button>}</div>
+        {!c.done && c.updates?.length > 0 && <div className="upd" key={c.updates.length}><span className="shimmer">{c.updates[c.updates.length - 1]}</span></div>}
+        {c.done && c.updates?.length > 1 && <div className="upd-log">{c.updates.map((u: string, i: number) => <div key={i}>{u}</div>)}</div>}
         {steps.map((s: any, i: number) => (
           <div key={i} className="step2">
             <span className="ic">{s.state === 'run' ? <span className="spin" style={{ width: 12, height: 12 }} /> : s.state === 'err' ? <span className="er">!</span> : <span className="ok"><I.check size={10} /></span>}</span>

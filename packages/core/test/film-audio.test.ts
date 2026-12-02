@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { soundingParts, bedGraph } from '../src/film/audio';
+import { ffmpeg, decodeAudio } from '../src/render/media';
+
+/** The quietest 0.25s window between from and to, in dBFS. */
+async function quietest(file: string, from: number, to: number) {
+  const sr = 8000; const pcm = await decodeAudio(file, sr); const w = sr / 4; let min = 0;
+  for (let i = Math.round(from * sr); i + w <= Math.min(pcm.length, to * sr); i += w) { let s = 0; for (let j = i; j < i + w; j++) s += pcm[j] * pcm[j]; min = Math.min(min, 20 * Math.log10(Math.sqrt(s / w) + 1e-9)); }
+  return min;
+}
+
+describe('the music bed under a film', () => {
+  it('never drops out: a clip with a hole in the middle and a silent tail is cleaned and looped with crossfades', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-bed-'));
+    try {
+      // 6s of music, a 2.5s hole, 9s of music, then 3s of silence: what generated beds can look like
+      const clip = path.join(dir, 'clip.wav');
+      await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=220:d=6', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=2.5', '-f', 'lavfi', '-i', 'sine=f=330:d=9', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=3',
+        '-filter_complex', '[0][1][2][3]concat=n=4:v=0:a=1,aresample=44100[a]', '-map', '[a]', clip]);
+      const parts = await soundingParts(clip);
+      expect(parts.length).toBe(2);
+      expect(parts[0][0]).toBeLessThan(0.2); expect(parts[0][1]).toBeGreaterThan(5.7); expect(parts[0][1]).toBeLessThan(6.4);
+      expect(parts[1][0]).toBeGreaterThan(8.2); expect(parts[1][1]).toBeLessThan(17.8);
+      const total = 31; const out = path.join(dir, 'bed.wav');
+      const bg = bedGraph(0, parts, total, 'b');
+      await ffmpeg([...Array.from({ length: bg.copies }, () => ['-i', clip]).flat(), '-filter_complex', bg.graph, '-map', '[b]', out]);
+      const d = (await decodeAudio(out, 8000)).length / 8000;
+      expect(d).toBeGreaterThan(total - 0.1);
+      expect(await quietest(out, 0.5, total - 0.5)).toBeGreaterThan(-30);
+      // the old way (loop the raw clip) had the dropouts this guards against
+      const raw = path.join(dir, 'raw.wav');
+      await ffmpeg(['-i', clip, '-af', `aloop=loop=-1:size=2e9,atrim=0:${total}`, raw]);
+      expect(await quietest(raw, 0.5, total - 0.5)).toBeLessThan(-60);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});

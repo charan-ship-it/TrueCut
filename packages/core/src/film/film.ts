@@ -27,7 +27,7 @@ import { corpus } from '../sources/corpus';
 import { briefBlock } from '../director/brief';
 import { brandBlock } from '../brand/language';
 import { slog } from '../system/log';
-import { filmAudio } from './audio';
+import { filmAudio, generateBed } from './audio';
 import { projectSkills, toggleSkill, useBuiltins, skillBlock, slugify } from '../skills/skills';
 import { BUILTIN_SKILLS } from '../skills/builtin';
 import { listLibrary } from '@truecut/db';
@@ -300,9 +300,9 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
   if (name === 'record_voice') return recordVoice(run, a);
   if (name === 'set_music') {
     const prompt = String(a.prompt || '').slice(0, 400); run.log('Making the music bed'); note(run, 'music', prompt);
-    const r = await elevenFetch('/sound-generation', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: prompt, duration_seconds: 22, prompt_influence: 0.5 }), operation: 'music', what: 'Making the music', units: 22, unitKind: 'seconds' });
+    const buf = await generateBed(prompt);
     fs.mkdirSync(projectPath(pid, 'film'), { recursive: true });
-    fs.writeFileSync(projectPath(pid, 'film/music.mp3'), Buffer.from(await r.arrayBuffer()));
+    fs.writeFileSync(projectPath(pid, 'film/music.mp3'), buf);
     await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), music: 'film/music.mp3', musicPrompt: prompt }; });
     return text('Music bed ready (it loops under the voice at a low level).');
   }

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dbReady } from '../../../tools/test/db';
 import { createProject, getProject, getLibraryAsset, getJob, ensureDefaultWorkspace, DEFAULT_WORKSPACE_ID, closeDb, listLibrary } from '@truecut/db';
 import { projectPath } from '@truecut/storage';
-import { addCapture, attachToProject, normalizeAnalysis, suggestForProject, cleanTags, saveSourceVisuals } from '../src/library/library';
+import { addCapture, attachToProject, normalizeAnalysis, suggestForProject, cleanTags, saveSourceVisuals, thumb, thumbDiff, SAME_LOOK } from '../src/library/library';
 import { updateProject } from '@truecut/db';
 import { ffmpeg } from '../src/render/media';
 import os from 'node:os';
@@ -79,6 +79,19 @@ describe.skipIf(!dbReady)('library pipeline', () => {
     expect((await suggestForProject(p.id, DEFAULT_WORKSPACE_ID)).map((s) => s.id)).not.toContain(asset.id);
   });
 
+  it('reading the same page again reuses the screen it already has, and still adds a new one', async () => {
+    const page = (extra = '') => ffmpeg(['-f', 'lavfi', '-i', 'color=c=0xf4f1ea:s=1000x625', '-vf', `drawbox=x=0:y=0:w=1000:h=70:c=0x222222:t=fill,drawbox=x=80:y=140:w=520:h=60:c=0x111111:t=fill,drawbox=x=80:y=330:w=250:h=200:c=0x333333:t=fill${extra}`, '-frames:v', '1', '-f', 'image2', '-c:v', 'png', 'pipe:1']);
+    const meta = { title: 'screenshot @ 0px', url: 'https://acme.test/product', source: 'website' as const };
+    const analysis = normalizeAnalysis({ summary: 'Acme product page', kind: 'landing', text: '', numbers: [], sensitive: { has: false, kinds: [] } });
+    const first = await addCapture({ workspaceId: DEFAULT_WORKSPACE_ID, userId: null, data: await page(), meta, analysis });
+    expect(first.duplicate).toBe(false);
+    // the same screen, captured again: a few pixels differ (an animated icon), so the bytes do not match
+    const again = await addCapture({ workspaceId: DEFAULT_WORKSPACE_ID, userId: null, data: await page(',drawbox=x=700:y=150:w=6:h=6:c=0xf26b1d:t=fill'), meta, analysis });
+    expect(again).toMatchObject({ duplicate: true, asset: { id: first.asset.id } });
+    // a different screen of the same page is new
+    const other = await addCapture({ workspaceId: DEFAULT_WORKSPACE_ID, userId: null, data: await page(',drawbox=x=370:y=330:w=550:h=250:c=0xf26b1d:t=fill'), meta, analysis });
+    expect(other.duplicate).toBe(false);
+  });
   it('still stores a capture without a key, marked as not read', async () => {
     delete process.env.ANTHROPIC_API_KEY;
     const { asset } = await addCapture({ workspaceId: DEFAULT_WORKSPACE_ID, userId: null, data: await png('yellow'), meta: {} });
@@ -113,5 +126,20 @@ describe.skipIf(!dbReady)('library pipeline', () => {
     const talk = await createProject('Acme Flow talk');
     await updateProject(talk.id, (pp) => { pp.intake.productName = 'Acme Flow'; });
     expect((await suggestForProject(talk.id, DEFAULT_WORKSPACE_ID)).filter((r) => r.source === 'website').length).toBe(2);
+  });
+});
+
+describe('the same screen captured again is the same picture', () => {
+  // a page screenshot: header, hero text, a card grid
+  const shot = (extra = '') => ffmpeg(['-f', 'lavfi', '-i', 'color=c=0xf4f1ea:s=1000x625', '-vf', `drawbox=x=0:y=0:w=1000:h=70:c=0x222222:t=fill,drawbox=x=80:y=140:w=520:h=60:c=0x111111:t=fill,drawbox=x=80:y=330:w=250:h=200:c=0x333333:t=fill,drawbox=x=370:y=330:w=250:h=200:c=0x333333:t=fill${extra}`, '-frames:v', '1', '-f', 'image2', '-c:v', 'png', 'pipe:1']);
+  it('re-encoded or with a blinking cursor: alike; a different screen: not', async () => {
+    const a = await shot();
+    const jpeg = await ffmpeg(['-i', 'pipe:0', '-q:v', '6', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'], a);
+    const cursor = await shot(',drawbox=x=610:y=150:w=3:h=40:c=0x000000:t=fill');
+    const other = await shot(',drawbox=x=660:y=330:w=250:h=200:c=0xf26b1d:t=fill,drawbox=x=80:y=230:w=400:h=30:c=0x888888:t=fill');
+    const [ta, tj, tc, to] = await Promise.all([a, jpeg, cursor, other].map(thumb));
+    expect(thumbDiff(ta, tj)).toBeLessThan(SAME_LOOK);
+    expect(thumbDiff(ta, tc)).toBeLessThan(SAME_LOOK);
+    expect(thumbDiff(ta, to)).toBeGreaterThan(SAME_LOOK * 2);
   });
 });

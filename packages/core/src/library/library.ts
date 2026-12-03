@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { imageSize } from 'image-size';
 import { config } from '@truecut/config';
-import { createLibraryAsset, findBySha, getLibraryAsset, updateLibraryAsset, newLibraryId, getProject, updateProject, newId, findLibraryMatches, type LibraryAnalysis, type LibraryAsset } from '@truecut/db';
+import { createLibraryAsset, findBySha, findByUrl, getLibraryAsset, updateLibraryAsset, newLibraryId, getProject, updateProject, newId, findLibraryMatches, type LibraryAnalysis, type LibraryAsset } from '@truecut/db';
 import { putLibraryFile, readLibraryFile, deleteLibraryFiles, projectPath, writeAtomic, ensureProjectDirs, flush as flushFiles } from '@truecut/storage';
 import { defineHandler, enqueue } from '@truecut/queue';
 import { ffmpeg } from '../render/media';
@@ -50,10 +50,12 @@ export async function addCapture(o: { workspaceId: string; userId: string | null
   const sha = crypto.createHash('sha256').update(o.data).digest('hex');
   const dup = await findBySha(o.workspaceId, sha);
   if (dup) return { asset: dup, duplicate: true };
+  const url = cleanUrl(o.meta.url);
+  const same = url ? await sameLooking(o.workspaceId, url, o.data, dim.width, dim.height) : null;
+  if (same) return { asset: same, duplicate: true };
   const id = newLibraryId();
   const file = `${id}.${t.ext}`;
   await putLibraryFile(o.workspaceId, file, o.data);
-  const url = cleanUrl(o.meta.url);
   let asset: LibraryAsset;
   try {
     asset = await createLibraryAsset({
@@ -69,6 +71,33 @@ export async function addCapture(o: { workspaceId: string; userId: string | null
   }
   if (!o.analysis) await enqueue('library_read', null, { assetId: id, workspaceId: o.workspaceId }, { createdBy: o.userId });
   return { asset, duplicate: false };
+}
+
+/** A 32x32 grey thumbnail of an image: enough to tell "the same screen" from "a different screen". */
+export async function thumb(data: Buffer): Promise<Buffer> {
+  return ffmpeg(['-i', 'pipe:0', '-vf', 'scale=32:32:flags=area,format=gray', '-frames:v', '1', '-f', 'rawvideo', 'pipe:1'], data);
+}
+/** Mean difference of two thumbnails, 0 (identical) to 255. */
+export function thumbDiff(a: Buffer, b: Buffer) {
+  if (a.length !== b.length || !a.length) return 255;
+  let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
+  return s / a.length;
+}
+/** Under ~1.5%: the same screen, re-encoded or re-captured (a few changed pixels), not a different one. */
+export const SAME_LOOK = 4;
+
+/** An image already in the library from the same page that looks the same as this one.
+ *  Byte-identical files are caught by the hash, but reading the same link again takes new screenshots that never match
+ *  byte for byte (compression, a blinking cursor, a lazy image), so the team library filled with copies. */
+async function sameLooking(workspaceId: string, url: string, data: Buffer, w?: number, h?: number) {
+  const cands = (await findByUrl(workspaceId, url)).filter((a) => !w || !h || !a.w || !a.h || Math.abs(a.w / a.h - w / h) < 0.02);
+  if (!cands.length) return null;
+  let mine: Buffer; try { mine = await thumb(data); } catch { return null; }
+  for (const a of cands) {
+    const b = await readLibraryFile(workspaceId, a.file).catch(() => null); if (!b) continue;
+    try { if (thumbDiff(mine, await thumb(b)) < SAME_LOOK) return a; } catch { /* unreadable: not a match */ }
+  }
+  return null;
 }
 
 /** After a site is read, keep its logo and the best screens in the team Library (described, tagged

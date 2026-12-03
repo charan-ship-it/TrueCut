@@ -24,6 +24,12 @@ export async function findBySha(workspaceId: string, sha256: string) {
   return r || null;
 }
 
+/** Captures of the same page (exact URL), newest first: candidates for a visual duplicate. */
+export async function findByUrl(workspaceId: string, url: string, limit = 20) {
+  return db().select().from(libraryAssets).where(and(eq(libraryAssets.workspaceId, workspaceId), eq(libraryAssets.url, url), isNull(libraryAssets.deletedAt)))
+    .orderBy(desc(libraryAssets.createdAt)).limit(limit);
+}
+
 export async function getLibraryAsset(id: string, workspaceId?: string) {
   const [r] = await db().select().from(libraryAssets).where(and(eq(libraryAssets.id, id), isNull(libraryAssets.deletedAt), ...(workspaceId ? [eq(libraryAssets.workspaceId, workspaceId)] : []))).limit(1);
   return r || null;

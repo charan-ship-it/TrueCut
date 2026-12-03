@@ -51,6 +51,7 @@ describe('the music bed under a film', () => {
       const speech = await quietest(out, 1.0, 2.8);      // while the voice speaks
       expect(pause).toBeGreaterThan(-30);                // was -36 to -40 dB in the film the gap was heard in
       expect(speech - pause).toBeLessThan(12);           // no cliff between speech and pause
+      expect(Math.abs((await decodeAudio(out, 8000)).length / 8000 - total)).toBeLessThan(0.05); // exactly the film's length
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

@@ -4,12 +4,19 @@ import { removeProject } from '@truecut/storage';
 import { checkScenes } from '@truecut/shared/facts';
 import { projectJobs, isBusy } from '@truecut/queue';
 import { Project } from '@truecut/shared/types';
+import { MIX_VERSION } from '@truecut/core/film/audio';
+import { startAudio } from '@truecut/core/director/actions';
 export const dynamic = 'force-dynamic';
 type C = { params: { id: string } };
 const EDITABLE = ['name', 'intake', 'facts', 'questions', 'visuals', 'scenes', 'music', 'brief', 'stage', 'style', 'favorite', 'kind', 'angleId', 'talk', 'cast'] as const;
 const view = async (id: string) => {
   const [p, busy, jobs, spend] = await Promise.all([getProject(id), isBusy(id), projectJobs(id), projectSpend(id)]);
   p.agentBusy = busy;
+  // a film mixed the old way is re-mixed once in the background, so its preview and next render get the current soundtrack
+  if (p.film?.html && p.film.lines?.length && p.film.mixVersion !== MIX_VERSION && p.film.mixQueued !== MIX_VERSION && !busy) {
+    await updateProject(id, (pp) => { if (pp.film) pp.film.mixQueued = MIX_VERSION; });
+    await startAudio(id).catch(() => {});
+  }
   return { project: p, issues: checkScenes(p), jobs: jobs.slice(0, 12), spend };
 };
 export const GET = projectRoute(async (_r: Request, { params }: C) => ok(await view(params.id)));

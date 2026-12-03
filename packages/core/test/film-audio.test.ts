@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { soundingParts, bedGraph } from '../src/film/audio';
+import { soundingParts, bedGraph, mixGraph } from '../src/film/audio';
 import { ffmpeg, decodeAudio } from '../src/render/media';
 
 /** The quietest 0.25s window between from and to, in dBFS. */
@@ -34,6 +34,23 @@ describe('the music bed under a film', () => {
       const raw = path.join(dir, 'raw.wav');
       await ffmpeg(['-i', clip, '-af', `aloop=loop=-1:size=2e9,atrim=0:${total}`, raw]);
       expect(await quietest(raw, 0.5, total - 0.5)).toBeLessThan(-60);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('fills the pauses between lines: the music ducks under the voice and comes back up, so a cut never sounds like a break', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mix-'));
+    try {
+      // two spoken lines (2.7s each) with a 0.45s pause between them, where the scene changes; a steady music bed
+      const l1 = path.join(dir, 'l1.wav'), l2 = path.join(dir, 'l2.wav'), bed = path.join(dir, 'bed.wav'), out = path.join(dir, 'mix.wav');
+      for (const [f, hz] of [[l1, 180], [l2, 210]] as const) await ffmpeg(['-f', 'lavfi', '-i', `sine=f=${hz}:d=2.7,volume=0.6`, f]);
+      await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=440:d=12,volume=0.3', bed]);
+      const total = 9; const starts = [0.4, 3.55];
+      const bg = bedGraph(2, await soundingParts(bed), total, 'bed');
+      await ffmpeg(['-i', l1, '-i', l2, ...Array.from({ length: bg.copies }, () => ['-i', bed]).flat(), '-filter_complex', mixGraph(starts, total, bg), '-map', '[a]', out]);
+      const pause = await quietest(out, 3.15, 3.5);      // between the lines
+      const speech = await quietest(out, 1.0, 2.8);      // while the voice speaks
+      expect(pause).toBeGreaterThan(-30);                // was -36 to -40 dB in the film the gap was heard in
+      expect(speech - pause).toBeLessThan(12);           // no cliff between speech and pause
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

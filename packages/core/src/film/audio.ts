@@ -5,6 +5,10 @@
 // silence at the end, or a hole in the middle. Looped as-is, a 30-second film had a second of near silence where the
 // clip ran out and then jumped back to its start. So the bed is measured, its quiet stretches are cut out, and the
 // cleaned clip is looped with crossfades for as long as the film runs.
+//
+// The bed is also present enough to carry the pauses: mixed 14 dB under the voice it left every gap between lines
+// (where the scene changes land) sounding like the audio broke. Now it sits at about -23 LUFS and ducks under the
+// voice while someone speaks, swelling back up in the pauses, the way an editor mixes a promo.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { getProject, updateProject } from '@truecut/db';
@@ -70,6 +74,21 @@ export function bedGraph(first: number, parts: [number, number][], total: number
   return { graph: `${g};[${last}]atrim=0:${total},asetpts=PTS-STARTPTS[${out}]`, copies: n };
 }
 
+/** The whole mix: voice lines (inputs 0..n-1, placed at their start times) over the looped bed (the inputs after them),
+ *  the bed ducking under the voice and filling the pauses. Output label [a]. */
+export function mixGraph(starts: number[], total: number, bg: { graph: string; copies: number } | null) {
+  const n = starts.length; const ms = (x: number) => Math.round(x * 1000);
+  // each line gets a tiny fade in and out so a cut can never click
+  const vo = n ? `${starts.map((t, i) => `[${i}]afade=t=in:d=0.015,areverse,afade=t=in:d=0.04,areverse,adelay=${ms(t)}|${ms(t)}[d${i}]`).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
+  // the music ducks under the voice (fast dip, slow swell) and fills the pauses between lines
+  const fmt = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo';
+  const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1[duck];[vox][duck]amix=inputs=2:normalize=0,alimiter=limit=0.89[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo[a]`;
+  return vo + mix;
+}
+
+/** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
+export const MIX_VERSION = 'm3';
+
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {
   const music = await ensureMusic(pid).catch(() => null);
@@ -77,19 +96,16 @@ export async function filmAudio(pid: string) {
   const lines = (f.lines || []).filter((l: any) => l.file && fs.existsSync(projectPath(pid, l.file)));
   const total = Number(f.total) || 0;
   const parts = music ? await soundingParts(projectPath(pid, music)).catch(() => [] as [number, number][]) : [];
-  const key = crypto.createHash('sha1').update(JSON.stringify([lines.map((l: any) => [l.file, l.start]), total, music, parts, 'm2'])).digest('hex').slice(0, 12);
+  const key = crypto.createHash('sha1').update(JSON.stringify([lines.map((l: any) => [l.file, l.start]), total, music, parts, MIX_VERSION])).digest('hex').slice(0, 12);
   const rel = `film/mix-${key}.m4a`;
   if (!fs.existsSync(projectPath(pid, rel))) {
     fs.mkdirSync(projectPath(pid, 'film'), { recursive: true });
     const bed = music && parts.length ? music : null; // a clip with nothing usable in it is left out rather than looped as silence
     const bg = bed ? bedGraph(lines.length, parts, total, 'bed') : null;
     const inputs = [...lines.flatMap((l: any) => ['-i', projectPath(pid, l.file)]), ...(bed && bg ? Array.from({ length: bg.copies }, () => ['-i', projectPath(pid, bed)]).flat() : [])];
-    const n = lines.length; const ms = (x: number) => Math.round(x * 1000);
-    // each line gets a tiny fade in and out so a cut can never click
-    const vo = n ? `${lines.map((l: any, i: number) => `[${i}]afade=t=in:d=0.015,areverse,afade=t=in:d=0.04,areverse,adelay=${ms(l.start)}|${ms(l.start)}[d${i}]`).join(';')};${lines.map((_: any, i: number) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
-    const mix = bg ? `;${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-31:tp=-9[mu];[vo][mu]amix=inputs=2:normalize=0,alimiter=limit=0.89,aformat=channel_layouts=stereo[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo[a]`;
-    await ffmpeg([...inputs, '-filter_complex', vo + mix, '-map', '[a]', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
+    const graph = mixGraph(lines.map((l: any) => l.start), total, bg);
+    await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
   }
-  await updateProject(pid, (pp) => { pp.audioFile = rel; pp.audioHash = key; });
+  await updateProject(pid, (pp) => { pp.audioFile = rel; pp.audioHash = key; if (pp.film) pp.film.mixVersion = MIX_VERSION; });
   return rel;
 }

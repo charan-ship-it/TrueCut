@@ -7,8 +7,9 @@ import { ingestUrl, ingestPath, ingestText, ingestStoredUpload } from '../source
 import { analyze, storyboard, reviseScene } from '../ads/ai';
 import { voiceAll } from '../audio/voice';
 import { buildAudio } from '../audio/soundtrack';
+import { filmAudio } from '../film/audio';
 import { renderProject } from '../render/render';
-import { updateProject } from '@truecut/db';
+import { getProject, updateProject } from '@truecut/db';
 import { ROOT } from '@truecut/config';
 import type { FormatId } from '@truecut/shared/types';
 
@@ -31,7 +32,8 @@ defineHandler('analyze', (_: unknown, { job, log }) => analyze(pidOf(job), log))
 defineHandler('storyboard', (_: unknown, { job, log }) => storyboard(pidOf(job), log));
 defineHandler<{ sceneId: string; instruction: string }>('revise', async ({ sceneId, instruction }, { job, log }) => { log('Revising scene…', 20); await reviseScene(pidOf(job), sceneId, instruction); log('Scene revised', 100); });
 defineHandler('voice', (_: unknown, { job, log }) => voiceAll(pidOf(job), log));
-defineHandler('audio', (_: unknown, { job, log }) => buildAudio(pidOf(job), log));
+// a film has its own soundtrack (voice lines + music bed); a storyboard is scored by buildAudio
+defineHandler('audio', async (_: unknown, { job, log }) => { const pid = pidOf(job); if ((await getProject(pid)).film?.html) { await filmAudio(pid); return; } return buildAudio(pid, log); });
 defineHandler<{ formats: FormatId[] }>('render', ({ formats }, { job, log }) => renderProject(pidOf(job), formats, log), { heavy: true });
 
 export const startIngest = (pid: string, sid: string, kind: string, value: string, o: By = {}) => enqueue('ingest', pid, { sid, kind, value }, o);

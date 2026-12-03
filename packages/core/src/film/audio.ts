@@ -78,18 +78,21 @@ export function bedGraph(first: number, parts: [number, number][], total: number
  *  the bed ducking under the voice and filling the pauses. Output label [a]. */
 export function mixGraph(starts: number[], total: number, bg: { graph: string; copies: number } | null) {
   const n = starts.length; const ms = (x: number) => Math.round(x * 1000);
-  // each line gets a tiny fade in and out so a cut can never click
-  const vo = n ? `${starts.map((t, i) => `[${i}]afade=t=in:d=0.015,areverse,afade=t=in:d=0.04,areverse,adelay=${ms(t)}|${ms(t)}[d${i}]`).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
+  // each line gets a tiny fade in so a cut can never click
+  // Every stream's timestamps are renumbered from zero before it is placed, so a line lands exactly at its start on any
+  // ffmpeg build. (Reversing a line to fade its tail, then delaying it, put every line 0.38s early on the worker's
+  // ffmpeg 7.0 while 6.0 on a Mac was fine: the voice ran ahead of the picture.)
+  const vo = n ? `${starts.map((t, i) => `[${i}]aresample=48000,asetpts=N/SR/TB,afade=t=in:d=0.015,adelay=${ms(t)}|${ms(t)},asetpts=N/SR/TB[d${i}]`).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9,asetpts=N/SR/TB[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
   // the music ducks under the voice (fast dip, slow swell) and fills the pauses between lines
-  const fmt = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo';
-  const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1[duck];[vox][duck]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.89,apad[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo,apad[a]`;
+  const fmt = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=N/SR/TB';
+  const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1,asetpts=N/SR/TB[duck];[vox][duck]amix=inputs=2:normalize=0:duration=longest,asetpts=N/SR/TB,alimiter=limit=0.89,apad[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo,apad[a]`;
   // [a] is padded endlessly: the caller cuts it at the film's exact length with -t (a trim inside the graph still left
   // the encoded track 0.38s short on the worker, though the container said the right length)
   return vo + mix;
 }
 
 /** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
-export const MIX_VERSION = 'm5';
+export const MIX_VERSION = 'm6';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {

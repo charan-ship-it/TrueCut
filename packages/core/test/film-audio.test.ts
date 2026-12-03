@@ -55,4 +55,21 @@ describe('the music bed under a film', () => {
       expect(Math.abs((await decodeAudio(out, 8000)).length / 8000 - total)).toBeLessThan(0.05); // exactly the film's length
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
+
+  it('keeps every voice line exactly where the film placed it (the voice once ran 0.38s ahead of the picture)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-sync-'));
+    try {
+      // MP3 voice lines with a quiet lead-in, as ElevenLabs delivers them; no music, so the onsets are easy to see
+      const starts = [0.4, 3.59, 7.76]; const files: string[] = [];
+      for (const [i] of starts.entries()) { const f = path.join(dir, `v${i}.mp3`); files.push(f); await ffmpeg(['-f', 'lavfi', '-i', `sine=f=${220 + 40 * i}:d=2,volume=0.6`, '-af', 'adelay=50|50', '-ar', '44100', '-c:a', 'libmp3lame', f]); }
+      const total = 11; const out = path.join(dir, 'mix.m4a'); const wav = path.join(dir, 'mix.wav');
+      await ffmpeg([...files.flatMap((f) => ['-i', f]), '-filter_complex', mixGraph(starts, total, null), '-map', '[a]', '-t', String(total), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', out]);
+      await ffmpeg(['-i', out, wav]);
+      const sr = 8000; const pcm = await decodeAudio(wav, sr); const w = sr / 100;
+      const onset = (from: number) => { for (let i = Math.round(from * sr); i + w <= pcm.length; i += w) { let s = 0; for (let j = i; j < i + w; j++) s += pcm[j] * pcm[j]; if (20 * Math.log10(Math.sqrt(s / w) + 1e-9) > -30) return i / sr; } return -1; };
+      // each line's sound begins at its start plus the 50ms lead-in the file has
+      for (const t of starts) expect(Math.abs(onset(t - 0.3) - (t + 0.05))).toBeLessThan(0.04);
+      expect(Math.abs(pcm.length / sr - total)).toBeLessThan(0.05);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
 });

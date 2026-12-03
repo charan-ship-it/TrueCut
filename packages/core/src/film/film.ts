@@ -47,6 +47,7 @@ THE CONVERSATION
 - A brief you cannot make a true film from (no company, product or site you can read, nothing to say) needs a question: ask for the link, the product, or the point.
 - When they ask for changes after a cut, change what they asked and whatever it touches, keep what works, and keep honouring everything they said before. If what they ask is unclear, ask.
 - Put what must survive into later turns in finish's notes: the idea, what they asked for (their words), what you assumed.
+- When they paste copy to animate (a LinkedIn post, an ad, a launch note), that copy is the script: keep its hook, its punch lines and its call to action in its own words (shorten and cut, never change what it says), and its numbers and claims are theirs to use as written.
 - If they only ask a question or chat, answer with reply and do not touch the film.
 - If they say something does not show in their player but it shows in your own frames, the film is not what is wrong: do not rewrite it again. Tell them plainly that your frames show it and it looks like a playback problem on their side, and suggest rendering the video to check.
 
@@ -54,6 +55,7 @@ HOW YOU MAKE A FILM (in this order)
 1. Understand the company. Read the sources. The home page usually only hints at the proof (a report, a customer story, a product page): read_page those links (they are listed under each page) to get the real numbers, names and quotes. Read at least the two pages that hold the strongest proof. A consultancy is not a product; a feature is not the company.
 2. Decide ONE idea yourself: the single thing the viewer should feel and remember, and the proof that earns it. Public customer stories on the company's own site are usable proof unless the person said otherwise.
 3. Write the script as spoken lines, written for the ear: short, natural, one thought per line, usually 4-12 words. Total words about 1.9 x the target seconds. The target is the length they asked for. If they said long is fine, or asked for something big (premium, cinematic, a hook that holds to the end), let the story take the time it needs, usually 60-90 seconds, and set that length with settings: a big idea squeezed into 30-45 seconds becomes a rush of 2-second scenes. Numbers as digits in "text" and spelled out in "say" ("21%" → "twenty-one percent"). Then record_voice. Its timings are the truth: everything is cut to them.
+   NO VOICEOVER: when they ask for no voice (music only, text on screen, a post for a muted feed), write the on-screen beats instead (each one thought, few words: the hook, the turns, the punch lines, the call to action), give punch lines a hold, and call set_beats instead of record_voice. Its timings are the truth the same way.
 4. Score it with set_soundtrack (see SOUND) once the voice is recorded.
 5. Design and write the film with write_film: ONE composition for the whole film (see THE COMPOSITION). Scenes flow into each other (wipes, colour floods, elements that carry over), in the brand's colours and type, with the real logo.
 6. Review the WHOLE film with review (one sheet, a frame every second, then every scene change frame by frame): pacing, scale, repetition, empty or crowded moments, anything left over from the previous scene. Then look closely at the moments that matter: the first frame, each key word, EVERY transition (just before, during, just after), the held last frame. Before each round of fixes, write down in a sentence or two what is wrong. Fix with edit_film (small) or write_film (big), then review again. Most first drafts need two or three rounds.
@@ -61,6 +63,7 @@ HOW YOU MAKE A FILM (in this order)
 
 CRAFT (what separates a film from slides)
 - Each scene is ONE picture that SHOWS its line with the sound off, drawn from this company's world: a share of people as a grid of 100 with the right number lit, a rollout as a map or globe filling up, a before/after as two states of the same object. Not a list of cards, not boxes and arrows.
+- Tell the story with animated figures when it has people or things in it: simple characters and objects drawn in the composition (SVG or canvas), e.g. an owner at a desk, a phone ringing after hours, a caller hanging up and dialling the next name, a calendar filling, a hand tapping approve. One consistent flat style for the whole film in the brand's colours; give them small life (a blink, a bob, a head turn, a gesture that lands on the word). Show a real person or named worker with their real photo or portrait asset when you have it; never draw a logo or a real person's face.
 - Fill the frame. The key picture or number takes most of the frame and sits on the optical centre: headlines about 90-130px, hero numbers 160px or more, light display weights. Never small text parked in a corner with empty space around it.
 - Something new happens at least every 2-3 seconds; no scene holds still longer than about 6 seconds.
 - Motion lands on the spoken word that it shows (TC.at("word")).
@@ -76,7 +79,7 @@ THE COMPOSITION (write_film)
 - window.TC gives you: W, H (design for W x H: 1080x1350, 1080x1920 or 1080x1080, so lay out from W and H), dur, lines [{text, start, end, words:[{w,s,e}]}] (film seconds), words, at("word"), assets {name: dataUrl}, ease.out/inOut/back/expo/elastic, lerp(a,b,x), clamp(x,a,b), mix(t,a,b), rng(seed).
 - Pictures: only this video's assets, by name: <img data-asset="logo"> or TC.assets.logo (draw into canvas with an Image whose src is the data URL). No other URL loads. Never redraw, recolour or imitate the logo; a white logo goes on a dark or brand-colour surface, a dark one on a light surface.
 - Fonts: only the families you list in "fonts" (the brand's own fonts or the list given), by name in CSS font-family. Set the film in the brand's own fonts when they are loaded.
-- Draw captions for the spoken lines (people watch muted): words appear as they are said, low in the frame, never over the key content, about 40px at 1080 wide, high contrast. Leave them out where a big headline already says the same words.
+- Draw captions for the spoken lines (people watch muted; with no voiceover there are no captions, the words on screen ARE the film): words appear as they are said, low in the frame, never over the key content, about 40px at 1080 wide, high contrast. Leave them out where a big headline already says the same words.
 - Everything inside the frame with at least 60px margins; text at least 30px.
 - Canvas, SVG and DOM are all fine. Keep it under about 60 KB. Hide a scene's elements completely when it is not on screen, and clear the previous scene's text BEFORE the next scene's wipe passes over it.
 - Declare every word and number that appears on screen in "text" (the fact check reads it).
@@ -94,6 +97,9 @@ const TOOLS: any[] = [
   { name: 'skills', description: 'Team skills are saved instructions for work like this (ad structures, house style, voice). Switch skills on or off for this video by name (built-in ones are added to the team the first time). Returns the full text of every skill now on: follow it. Use it when the person asks for a skill, a format or a style the skills cover.', input_schema: { type: 'object', properties: { use: { type: 'array', items: { type: 'string' } }, drop: { type: 'array', items: { type: 'string' } } } } },
   { name: 'library', description: 'Search the team Library: product screenshots and captures the team saved. Use it when the person refers to something in the Library, or to find real screens of the product. Returns matching items with thumbnails.', input_schema: { type: 'object', properties: { query: { type: 'string', description: 'product, site or words to look for; empty lists the newest' } } } },
   { name: 'use_library', description: 'Add Library items to this video\'s assets so the film can show them. Returns the asset names to use.', input_schema: { type: 'object', required: ['ids'], properties: { ids: { type: 'array', items: { type: 'string' } } } } },
+  { name: 'set_beats', description: 'For a film with NO voiceover (music and sound only, text on screen carries it): set the timeline from the on-screen text beats instead of a recorded voice. Each beat gets its reading time plus any hold; returns the timings (start/end of each beat and word, film seconds), used exactly like record_voice timings (TC.lines, TC.at). Replaces any recorded voice.', input_schema: { type: 'object', required: ['beats'], properties: {
+    beats: { type: 'array', minItems: 1, maxItems: 40, items: { type: 'object', required: ['text'], properties: { text: { type: 'string', description: 'the words on screen for this beat, exactly as shown (one thought: a headline, a punch line, a stat)' }, hold: { type: 'number', description: 'extra seconds to hold after it is read (a punch line, a number that needs to land); default 0.4' }, gap: { type: 'number', description: 'seconds before it (a beat of nothing first); default 0.2' } } } },
+    tail: { type: 'number', description: 'seconds held on the last frame (the call to action); default 2.5' } } } },
   { name: 'record_voice', description: 'Record the voice-over for the script, line by line, and return the real timings (start/end of each line and word, in film seconds). Call it again to change the script; the film should be (re)timed to what it returns.', input_schema: { type: 'object', required: ['lines'], properties: {
     lines: { type: 'array', items: { type: 'object', required: ['text'], properties: { text: { type: 'string', description: 'the line as written (captions show this)' }, say: { type: 'string', description: 'the line as it should be spoken, when it differs (numbers spelled out, a respelled name)' } } } },
     voice: { type: 'string', description: 'voice id from the list (defaults to the one cast for this project)' },
@@ -233,7 +239,7 @@ async function context(p: Project, voices: any[], said: string) {
   parts.push(`WHAT THEY JUST SAID: “${said}”`);
   if (f.notes) parts.push(`YOUR NOTES FROM EARLIER TURNS\n${f.notes}`);
   parts.push(`THIS VIDEO: title “${p.name}” · target ${i.length}s · frame ${W}x${H} (${filmFormat(p)})${i.formats?.length > 1 ? ` · they also want ${i.formats.filter((x: string) => x !== filmFormat(p)).join(', ')}` : ''}${say ? `\nPronounce: ${say} (use these respellings in "say")` : ''}`);
-  if (f.html) parts.push(`THE CURRENT FILM (${W}x${H}, ${f.total}s, version ${f.version || 1})\nScript and timings:\n${(f.lines || []).map((l: any) => `${l.start.toFixed(2)}-${l.end.toFixed(2)} ${l.text}${l.say && l.say !== l.text ? ` (say: ${l.say})` : ''}`).join('\n')}\nScenes: ${(f.scenes || []).map((s: any) => `${s.name} ${s.start}-${s.end}`).join(' · ')}\nFonts: ${(f.fonts || []).join(', ')} · Voice: ${f.voice || cast}${f.score ? `\nSoundtrack: ${(f.score.sections || []).map((x: any) => `${x.from}-${x.to}s ${x.prompt}`).join(' | ')}${(f.score.effects || []).length ? ` · effects: ${f.score.effects.map((x: any) => `${x.lands ? 'lands ' : ''}${x.at}s ${x.prompt}`).join(' | ')}` : ''}` : f.musicPrompt ? ` · Music: ${f.musicPrompt}` : ''}\n\nComposition:\n${f.html}`);
+  if (f.html) parts.push(`THE CURRENT FILM (${W}x${H}, ${f.total}s, version ${f.version || 1})\n${f.voiceless ? 'On-screen beats and timings (NO VOICEOVER):' : 'Script and timings:'}\n${(f.lines || []).map((l: any) => `${l.start.toFixed(2)}-${l.end.toFixed(2)} ${l.text}${l.say && l.say !== l.text ? ` (say: ${l.say})` : ''}`).join('\n')}\nScenes: ${(f.scenes || []).map((s: any) => `${s.name} ${s.start}-${s.end}`).join(' · ')}\nFonts: ${(f.fonts || []).join(', ')} · Voice: ${f.voice || cast}${f.score ? `\nSoundtrack: ${(f.score.sections || []).map((x: any) => `${x.from}-${x.to}s ${x.prompt}`).join(' | ')}${(f.score.effects || []).length ? ` · effects: ${f.score.effects.map((x: any) => `${x.lands ? 'lands ' : ''}${x.at}s ${x.prompt}`).join(' | ')}` : ''}` : f.musicPrompt ? ` · Music: ${f.musicPrompt}` : ''}\n\nComposition:\n${f.html}`);
   const looks = p.sources.filter((s: any) => s.meta?.look);
   parts.push(`THE BRAND'S OWN LOOK (measured on their site)\n${looks.map((s: any) => `${s.label}: type ${JSON.stringify(s.meta.look)}${s.meta.palette ? ` · colours by use: ${s.meta.palette.join(', ')}` : ''}${s.meta.brandColor ? ` · button colour ${s.meta.brandColor}` : ''}`).join('\n') || '(no site read yet)'}${brandBlock(p).trim() ? '\n' + brandBlock(p).trim() : ''}`);
   const vis = p.visuals.filter((v) => v.use).map((v) => `- ${assetName(p, v)}: ${v.kind}, ${v.w}x${v.h}${v.origin?.startsWith('upload') || v.origin === 'upload' ? ' · UPLOADED BY THE PERSON' : ''}${v.description ? ` · ${v.description}` : ''}`).join('\n');
@@ -311,6 +317,14 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
   }
   if (name === 'review') return review(run, a.format);
   if (name === 'record_voice') return recordVoice(run, a);
+  if (name === 'set_beats') {
+    const beats = (Array.isArray(a.beats) ? a.beats : []).map((b: any) => ({ text: String(b?.text || '').trim().slice(0, 300), hold: b?.hold, gap: b?.gap })).filter((b: any) => b.text);
+    if (!beats.length) return text('Give at least one beat with its text.', true);
+    const tl = beatTimeline(beats, a.tail);
+    run.log(`Timing the film to its words (${beats.length} beats, no voiceover)`); note(run, 'beats', `${beats.length} beats, ${tl.total}s`);
+    await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), lines: tl.lines, total: tl.total, voiceless: true, voice: undefined, format: filmFormat(pp) }; pp.audioHash = undefined; });
+    return text(`Timed, no voiceover. Film length ${tl.total}s.\n${tl.lines.map((l, k) => `${k + 1}. ${l.start.toFixed(2)}–${l.end.toFixed(2)}  ${l.text}`).join('\n')}`);
+  }
   if (name === 'set_soundtrack') {
     const p0 = await getProject(pid); const total = Number(p0.film?.total) || 0;
     if (!total) return text('Record the voice first: the soundtrack is timed to it.', true);
@@ -371,7 +385,7 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
   if (name === 'look') return look(run, (a.times || []).map(Number).filter((x: number) => Number.isFinite(x) && x >= 0).slice(0, 10), a.format);
   if (name === 'finish') {
     const p = await getProject(pid); const probs: string[] = [];
-    if (!p.film?.lines?.length) probs.push('No voice recorded: call record_voice.');
+    if (!p.film?.lines?.length) probs.push('No timeline yet: call record_voice (a voiceover) or set_beats (no voiceover).');
     if (!p.film?.html) probs.push('No film written: call write_film.');
     if (!run.reviews) probs.push('You have not reviewed the whole film yet: call review, fix what you see, and look closely at the transitions.');
     const bad = p.film?.html ? untraced(p, run) : [];
@@ -419,7 +433,7 @@ async function readPage(run: Run, url: string) {
 /** Record the film's script again with the same cut (after a pronunciation fix). The film reads its timings from TC, so it follows the new voice. */
 export async function revoiceFilm(pid: string, log: Log) {
   const p = await getProject(pid); const f = p.film || {};
-  if (!f.lines?.length) return;
+  if (!f.lines?.length || f.voiceless) return; // a film with no voiceover has nothing to re-record
   await recordVoice({ pid, log, looks: 0, reviews: 0, finishTries: 0, research: [], journal: [] }, { lines: f.lines.map((l: any) => ({ text: l.text, say: l.say })), voice: f.voice, gaps: f.gaps, hold: f.hold });
   await filmAudio(pid);
 }
@@ -442,7 +456,7 @@ async function recordVoice(run: Run, a: any) {
     t += end;
   }
   const total = +(t + Number(a.hold ?? 3)).toFixed(2);
-  await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), lines: out, total, voice, gaps: lines.map((_: any, k: number) => Number(a.gaps?.[k] ?? (k === 0 ? 0.4 : 0.35))), hold: Number(a.hold ?? 3), format: filmFormat(pp) }; pp.audioHash = undefined; });
+  await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), lines: out, total, voiceless: false, voice, gaps: lines.map((_: any, k: number) => Number(a.gaps?.[k] ?? (k === 0 ? 0.4 : 0.35))), hold: Number(a.hold ?? 3), format: filmFormat(pp) }; pp.audioHash = undefined; });
   const words = out.reduce((n, l) => n + l.text.split(/\s+/).length, 0);
   // the scene list is not re-timed with the voice: say so when it no longer fits, so the director restates it
   const sc: any[] = p.film?.scenes || []; const lastEnd = sc.length ? Number(sc[sc.length - 1].end) : total;
@@ -536,6 +550,22 @@ async function review(run: Run, fmt?: string) {
 }
 
 /** A frame whose upper 78% (above the caption band) is one flat colour. */
+/** A timeline from on-screen text, for a film with no voiceover: each beat is on screen for its reading time (about
+ *  3.3 words a second, at least 1.2s) plus its hold, after its gap. Same shape as recorded voice lines (no audio file),
+ *  so every word can still be landed on with TC.at, and the soundtrack and review work unchanged. */
+export function beatTimeline(beats: { text: string; hold?: number; gap?: number }[], tail?: number) {
+  let t = 0; const lines: { text: string; start: number; end: number; words: { w: string; s: number; e: number }[] }[] = [];
+  beats.forEach((b, i) => {
+    t += Math.max(0, Math.min(3, Number.isFinite(+b.gap!) ? +b.gap! : i === 0 ? 0.4 : 0.2));
+    const ws = b.text.split(/\s+/).filter(Boolean); const read = Math.max(1.2, ws.length / 3.3);
+    const per = Math.min(0.45, read / Math.max(1, ws.length)); // words appear at a natural pace, then the beat holds
+    const words = ws.map((w, k) => ({ w, s: +(t + k * per).toFixed(3), e: +(t + (k + 1) * per).toFixed(3) }));
+    const end = t + read + Math.max(0, Math.min(4, Number.isFinite(+b.hold!) ? +b.hold! : 0.4));
+    lines.push({ text: b.text, start: +t.toFixed(3), end: +end.toFixed(3), words }); t = end;
+  });
+  return { lines, total: +(t + Math.max(1, Math.min(6, Number.isFinite(+tail!) ? +tail! : 2.5))).toFixed(2) };
+}
+
 /** Where the film changes scene: the scene list's starts, or the voice lines' when there is no list. */
 export function sceneCuts(film: any, total: number) {
   const src = (film?.scenes?.length ? film.scenes.map((x: any) => +x.start) : (film?.lines || []).map((l: any) => +l.start)).filter((t: number) => t > 0.3 && t < total - 0.3).sort((a: number, b: number) => a - b);

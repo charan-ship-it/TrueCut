@@ -76,3 +76,17 @@ describe('reviewing scene changes', () => {
     expect(isDip([2, 2, 2, 20, 40])).toBe(false);    // coming out of a deliberate black
   });
 });
+
+import { beatTimeline } from '../src/film/film';
+describe('a film with no voiceover', () => {
+  it('times each on-screen beat by its reading time plus its hold, with every word placed', () => {
+    const tl = beatTimeline([{ text: "That $10,000 job didn't disappear." }, { text: 'It just called someone who picked up.', hold: 1.2 }, { text: 'Meet Pepper.' }]);
+    const [a, b, c] = tl.lines;
+    expect(a.start).toBe(0.4); expect(a.words.map((w) => w.w)).toEqual(['That', '$10,000', 'job', "didn't", 'disappear.']);
+    expect(b.start).toBeCloseTo(a.end + 0.2, 3);
+    expect(b.end - b.start).toBeCloseTo(7 / 3.3 + 1.2, 2);              // 7 words read at 3.3/s, then held 1.2s
+    expect(c.end - c.start).toBeCloseTo(1.2 + 0.4, 2);                  // short beats still get 1.2s to read
+    expect(tl.total).toBeCloseTo(c.end + 2.5, 2);
+    for (const l of tl.lines) for (const w of l.words) { expect(w.s).toBeGreaterThanOrEqual(l.start); expect(w.e).toBeLessThanOrEqual(l.end); }
+  });
+});

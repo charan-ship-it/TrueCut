@@ -172,3 +172,21 @@ describe('a music clip that fades out', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('a soundtrack with no voice at all', () => {
+  it('mixes music and effects alone, at full length', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-novo-'));
+    try {
+      const m = path.join(dir, 'm.wav'); await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=220:d=10', '-af', 'volume=3', m]);
+      const hit = path.join(dir, 'hit.wav'); await ffmpeg(['-f', 'lavfi', '-i', 'anoisesrc=d=0.3:a=0.8', hit]);
+      const total = 8; const secs = await levelSections([{ from: 0, to: 8, file: m, parts: await soundingParts(m) }], total);
+      const graph = scoreGraph([], total, secs, [{ start: 3, gain: 1 }]);
+      const inputs = [...Array.from({ length: bedPlan(secs[0].parts, sectionSpan(secs[0], secs, total).len).length }, () => ['-i', m]).flat(), '-i', hit];
+      const out = path.join(dir, 'mix.m4a');
+      await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', String(total), '-c:a', 'aac', out]);
+      expect((await decodeAudio(out, 8000)).length / 8000).toBeGreaterThan(total - 0.05);
+      expect(await level(out, 1, 2)).toBeGreaterThan(-30);
+      expect(await level(out, 3.02, 3.25)).toBeGreaterThan(await level(out, 1, 2));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});

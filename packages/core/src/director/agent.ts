@@ -718,7 +718,7 @@ async function fixPronunciation(pid: string, word: string, sayAs: string, jobId:
   const say = sayAs.trim().replace(/\s+/g, '-');
   await updateProject(pid, (pp) => { pp.intake.pronounce = { ...(pp.intake.pronounce || {}), [word.trim()]: say }; pp.audioFile = undefined; pp.audioHash = undefined; });
   const p = await getProject(pid);
-  if (p.film?.lines?.length && config.elevenKey) {
+  if (p.film?.lines?.length && !p.film?.voiceless && config.elevenKey) {
     const pr = await progress(pid, jobId, 'Fixing the pronunciation');
     await pr.step(`Recording the voice again, saying ${word} as “${say}”`);
     await revoiceFilm(pid, sublog(pr)); await pr.finish('Voice re-recorded');

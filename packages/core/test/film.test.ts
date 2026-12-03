@@ -28,3 +28,13 @@ describe('the film', () => {
     expect(L.captions[0].words.map((w: any) => w.w)).toEqual(['Only', '21%.']);
   });
 });
+
+import { formatsIn } from '../src/director/agent';
+describe('render formats from what the person typed', () => {
+  it('reads the formats they name, and nothing when they name none', () => {
+    expect(formatsIn('Render it in 9:16 and 4:5')).toEqual(['9x16', '4x5']);
+    expect(formatsIn('render a square one')).toEqual(['1x1']);
+    expect(formatsIn('render the vertical version')).toEqual(['9x16']);
+    expect(formatsIn('Render it')).toEqual([]);
+  });
+});

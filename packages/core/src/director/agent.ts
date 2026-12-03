@@ -174,7 +174,7 @@ async function turnInner(pid: string, a: Action, jobId: string) {
   const p = await getProject(pid);
   // New videos are made by Claude in conversation (see core/film): what they gave is read as evidence, then Claude asks, answers, makes or revises.
   if (directorMode(p, found)) {
-    if (p.film?.html && /^\s*(render|export|download)\b/i.test(text)) return render(pid, undefined, jobId);
+    if (p.film?.html && /^\s*(render|export|download)\b/i.test(text)) return render(pid, formatsIn(text), jobId);
     return directorChat(pid, text, found, jobId);
   }
   // The first message may be a plain-language brief ("a 30-second vertical video announcing X… end on 'Try X'. Warm female voice"). It is read ONCE into the
@@ -518,6 +518,15 @@ export function directionFrom(t: string): string | null {
   return null;
 }
 
+/** The formats a person named in words ("render it in 9:16 and 4:5", "a square one", "vertical"). Empty when none. */
+export function formatsIn(text: string): FormatId[] {
+  const t = text.toLowerCase(); const out: FormatId[] = [];
+  if (/\b9\s*[:x×/]\s*16\b|vertical|portrait story|\bstor(y|ies)\b|\breels?\b|tiktok|shorts/.test(t)) out.push('9x16' as FormatId);
+  if (/\b4\s*[:x×/]\s*5\b|\bfeed\b|portrait(?! story)/.test(t)) out.push('4x5' as FormatId);
+  if (/\b1\s*[:x×/]\s*1\b|square/.test(t)) out.push('1x1' as FormatId);
+  return out;
+}
+
 const MEDIA = /\.(mp4|mov|m4v|webm|mkv|mp3|wav|m4a|aac|ogg|flac)$/i;
 /** A video Claude makes in conversation: any new ad that is not an old storyboard project and not a founder talk (a recording). */
 function directorMode(p: Project, found: Attachment[] = []) {
@@ -613,7 +622,8 @@ async function render(pid: string, formats: FormatId[] | undefined, jobId: strin
     return;
   }
   if (!p.scenes.length && !p.film?.html) { await post(pid, { role: 'nick', text: "There's no storyboard yet. Let me write one first.", replies: ['Write the storyboard'] }); return; }
-  const fm = (formats?.length ? formats : p.film?.html ? [p.film.format || p.intake.formats[0] || '4x5'] : p.intake.formats) as FormatId[];
+  // a film renders every format its brief asked for (its main one first) unless the person named others
+  const fm = (formats?.length ? formats : p.film?.html ? [...new Set([p.film.format || p.intake.formats[0] || '4x5', ...(p.intake.formats || [])])] : p.intake.formats) as FormatId[];
   const pr = await progress(pid, jobId, 'Making your video');
   if (p.film?.html) { // the film already has its voice and soundtrack: render it frame by frame
     await pr.step(`Rendering ${fm.map((f) => f.replace('x', ':')).join(' + ')}`);

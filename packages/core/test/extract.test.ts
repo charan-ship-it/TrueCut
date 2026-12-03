@@ -21,4 +21,17 @@ describe('the crawler page script', () => {
       expect(ex.look.h1).toBe('80px 300');
     } finally { await b.close(); }
   });
+  it("takes the header's logo, and never a photo of a person that happens to be hosted on the brand's site", async () => {
+    const b = await chromium.launch();
+    try {
+      const pg = await b.newPage();
+      const px = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+      const html = `<html><body><header><a href="/"><img alt="Acme" src="https://acme.test/brand/mark.png" width="120" height="30"></a></header>
+        <main><h1>Nick, your content marketer.</h1><img alt="Nick, AI content marketer" src="https://acme.test/portraits/cut/nick.png" width="500" height="500" style="position:absolute;top:80px;right:0"></main></body></html>`;
+      await pg.route('https://acme.test/**', (r) => r.request().resourceType() === 'image' ? r.fulfill({ contentType: 'image/gif', body: Buffer.from(px.split(',')[1], 'base64') }) : r.fulfill({ contentType: 'text/html', body: html }));
+      await pg.goto('https://acme.test/');
+      const ex: any = await pg.evaluate(EXTRACT_JS);
+      expect(ex.logos).toEqual(['https://acme.test/brand/mark.png']);
+    } finally { await b.close(); }
+  });
 });

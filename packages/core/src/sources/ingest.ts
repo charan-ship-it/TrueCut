@@ -47,7 +47,9 @@ export const EXTRACT_JS = `(() => {
   const isHome = (a) => { try { const u = new URL(a.href); return u.origin === location.origin && /^(\\/[a-z]{2}(-[a-z]{2})?){0,2}$/i.test(u.pathname.replace(/\\/+$/, '')); } catch (e) { return false; } };
   const logos = [...new Set([...document.querySelectorAll('img')].map((i) => {
     const a = i.closest('a'); const top = !!i.closest('header, nav, [role="banner"]'); const r = i.getBoundingClientRect(); const high = r.top + window.scrollY < 220 && r.width > 0;
-    const txt = ((i.alt || '') + ' ' + (i.currentSrc || i.src || '') + ' ' + String(i.className || '')).toLowerCase();
+    // the file's path, not its host: every image a site serves has the site's name in its URL (that once made a hero portrait the "logo")
+    let file = ''; try { file = new URL(i.currentSrc || i.src, location.href).pathname; } catch (e) { file = ''; }
+    const txt = ((i.alt || '') + ' ' + file + ' ' + String(i.className || '')).toLowerCase();
     const named = host.length > 2 && txt.includes(host);
     let s = (a && isHome(a) ? 3 : 0) + (top ? 2 : 0) + (high ? 1 : 0) + (named ? 3 : 0) + (/logo/.test(txt) ? 1 : 0);
     if (!top && !high && !named) s = 0;

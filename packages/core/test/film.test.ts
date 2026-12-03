@@ -46,3 +46,33 @@ describe('render formats from what the person typed', () => {
     expect(formatsIn('Render it')).toEqual([]);
   });
 });
+
+import { familyOf, latinFaces } from '../src/film/fonts';
+describe("the brand's own fonts", () => {
+  it('reads the real family out of a CSS font stack, skipping system and generic fonts', () => {
+    expect(familyOf('"Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif')).toBe('Plus Jakarta Sans');
+    expect(familyOf('Figtree, sans-serif')).toBe('Figtree');
+    expect(familyOf('__Inter_d65c78, __Inter_Fallback_d65c78')).toBe('Inter');
+    expect(familyOf('__Plus_Jakarta_Sans_3a1b2c, __Plus_Jakarta_Sans_Fallback_3a1b2c')).toBe('Plus Jakarta Sans');
+    expect(familyOf('-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif')).toBe('');
+  });
+  it('takes only the Latin files from Google Fonts CSS', () => {
+    const css = `/* latin-ext */\n@font-face {\n  font-family: 'Figtree';\n  font-style: normal;\n  font-weight: 700;\n  src: url(https://fonts.gstatic.com/s/figtree/v1/ext.woff2) format('woff2');\n}\n/* latin */\n@font-face {\n  font-family: 'Figtree';\n  font-style: normal;\n  font-weight: 700;\n  src: url(https://fonts.gstatic.com/s/figtree/v1/latin.woff2) format('woff2');\n}`;
+    expect(latinFaces(css)).toEqual([[700, 'normal', 'https://fonts.gstatic.com/s/figtree/v1/latin.woff2']]);
+  });
+});
+
+import { sceneCuts, isDip } from '../src/film/film';
+describe('reviewing scene changes', () => {
+  it('finds the cuts from the scene list (or the lines), not too close together', () => {
+    expect(sceneCuts({ scenes: [{ start: 0 }, { start: 3.1 }, { start: 3.3 }, { start: 10 }, { start: 23.9 }] }, 24)).toEqual([3.1, 10]);
+    expect(sceneCuts({ lines: [{ start: 0.3 }, { start: 4 }, { start: 8.2 }] }, 12)).toEqual([4, 8.2]);
+  });
+  it('flags a cut where the picture goes nearly empty between two full scenes, and not a real cut or a fade from black', () => {
+    expect(isDip([38, 20, 4, 9, 40])).toBe(true);    // the week fades out before "3-5" arrives
+    expect(isDip([38, 35, 30, 36, 40])).toBe(false); // a clean handover
+    expect(isDip([16.4, 15, 6.4, 20, 30.9])).toBe(true);  // measured on a real near-black cut
+    expect(isDip([18.3, 15.6, 16.8, 30.9, 32.1])).toBe(false); // the same cut, fixed
+    expect(isDip([2, 2, 2, 20, 40])).toBe(false);    // coming out of a deliberate black
+  });
+});

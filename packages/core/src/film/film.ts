@@ -56,7 +56,7 @@ HOW YOU MAKE A FILM (in this order)
 3. Write the script as spoken lines, written for the ear: short, natural, one thought per line, usually 4-12 words. Total words about 1.9 x the target seconds. The target is the length they asked for. If they said long is fine, or asked for something big (premium, cinematic, a hook that holds to the end), let the story take the time it needs, usually 60-90 seconds, and set that length with settings: a big idea squeezed into 30-45 seconds becomes a rush of 2-second scenes. Numbers as digits in "text" and spelled out in "say" ("21%" → "twenty-one percent"). Then record_voice. Its timings are the truth: everything is cut to them.
 4. Score it with set_soundtrack (see SOUND) once the voice is recorded.
 5. Design and write the film with write_film: ONE composition for the whole film (see THE COMPOSITION). Scenes flow into each other (wipes, colour floods, elements that carry over), in the brand's colours and type, with the real logo.
-6. Review the WHOLE film with review (one sheet, a frame every second): pacing, scale, repetition, empty or crowded moments, anything left over from the previous scene. Then look closely at the moments that matter: the first frame, each key word, EVERY transition (just before, during, just after), the held last frame. Before each round of fixes, write down in a sentence or two what is wrong. Fix with edit_film (small) or write_film (big), then review again. Most first drafts need two or three rounds.
+6. Review the WHOLE film with review (one sheet, a frame every second, then every scene change frame by frame): pacing, scale, repetition, empty or crowded moments, anything left over from the previous scene. Then look closely at the moments that matter: the first frame, each key word, EVERY transition (just before, during, just after), the held last frame. Before each round of fixes, write down in a sentence or two what is wrong. Fix with edit_film (small) or write_film (big), then review again. Most first drafts need two or three rounds.
 7. When it is genuinely good, finish.
 
 CRAFT (what separates a film from slides)
@@ -75,7 +75,7 @@ THE COMPOSITION (write_film)
 - A document body: <style>, markup and <script>. It must define window.seek = function (t) { ... } that draws the WHOLE film at second t. It is a pure function of t: the same t always draws the same frame. setTimeout, setInterval, requestAnimationFrame and Date are disabled; Math.random is seeded. Compute every style from t in seek.
 - window.TC gives you: W, H (design for W x H: 1080x1350, 1080x1920 or 1080x1080, so lay out from W and H), dur, lines [{text, start, end, words:[{w,s,e}]}] (film seconds), words, at("word"), assets {name: dataUrl}, ease.out/inOut/back/expo/elastic, lerp(a,b,x), clamp(x,a,b), mix(t,a,b), rng(seed).
 - Pictures: only this video's assets, by name: <img data-asset="logo"> or TC.assets.logo (draw into canvas with an Image whose src is the data URL). No other URL loads. Never redraw, recolour or imitate the logo; a white logo goes on a dark or brand-colour surface, a dark one on a light surface.
-- Fonts: only the families you list in "fonts" (from the list given), by name in CSS font-family.
+- Fonts: only the families you list in "fonts" (the brand's own fonts or the list given), by name in CSS font-family. Set the film in the brand's own fonts when they are loaded.
 - Draw captions for the spoken lines (people watch muted): words appear as they are said, low in the frame, never over the key content, about 40px at 1080 wide, high contrast. Leave them out where a big headline already says the same words.
 - Everything inside the frame with at least 60px margins; text at least 30px.
 - Canvas, SVG and DOM are all fine. Keep it under about 60 KB. Hide a scene's elements completely when it is not on screen, and clear the previous scene's text BEFORE the next scene's wipe passes over it.
@@ -238,6 +238,8 @@ async function context(p: Project, voices: any[], said: string) {
   parts.push(`THE BRAND'S OWN LOOK (measured on their site)\n${looks.map((s: any) => `${s.label}: type ${JSON.stringify(s.meta.look)}${s.meta.palette ? ` · colours by use: ${s.meta.palette.join(', ')}` : ''}${s.meta.brandColor ? ` · button colour ${s.meta.brandColor}` : ''}`).join('\n') || '(no site read yet)'}${brandBlock(p).trim() ? '\n' + brandBlock(p).trim() : ''}`);
   const vis = p.visuals.filter((v) => v.use).map((v) => `- ${assetName(p, v)}: ${v.kind}, ${v.w}x${v.h}${v.origin?.startsWith('upload') || v.origin === 'upload' ? ' · UPLOADED BY THE PERSON' : ''}${v.description ? ` · ${v.description}` : ''}`).join('\n');
   parts.push(`THIS VIDEO'S ASSETS (use by name)\n${vis || '(none yet: use the Library, ask for a logo if you need one, or set the name in type; never draw a logo)'}`);
+  const bf = Object.entries(f.brandFonts || {}) as [string, any[]][];
+  if (bf.length || (f.fontsMissing || []).length) parts.push(`THE BRAND'S OWN FONTS (the families their site is set in, loaded for this film: use these for headings and body before anything else): ${bf.map(([fam, files]) => `${fam} (${files.map((x: any) => x[0] + (x[3] ? ' italic' : '')).join('/')})`).join(', ') || '(none could be loaded)'}${(f.fontsMissing || []).length ? `\nNot available (not open fonts): ${f.fontsMissing.join(', ')}; use the closest family below.` : ''}`);
   parts.push(`FONTS AVAILABLE: ${Object.entries(FONTS).map(([fam, d]: any) => `${fam} (${d.files.map((x: any) => (x[2] ? `${x[0]}-${x[2]}` : x[0]) + (x[3] ? ' italic' : '')).join('/')})`).join(', ')}`);
   parts.push(`VOICES: ${voices.slice(0, 30).map((v: any) => `${v.id} ${v.name} (${Object.values(v.labels || {}).join(', ')})`).join('; ') || '(default)'}\nCurrent voice: ${cast}${i.voiceNote ? ` · they asked for: ${i.voiceNote}` : ''}`);
   const sk = await projectSkills(p.id).catch(() => ({ on: [] as any[], available: [] as any[] }));
@@ -351,7 +353,7 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
     }
     if (!/window\.seek\s*=|function\s+seek\s*\(/.test(html)) return text('The composition must define window.seek = function (t) {…}.', true);
     if (html.length > 180000) return text(`The composition is ${Math.round(html.length / 1000)} KB; keep it under about 60 KB.`, true);
-    const fonts = (a.fonts || p.film?.fonts || []).filter((f: string) => FONTS[f]);
+    const fonts = (a.fonts || p.film?.fonts || []).filter((f: string) => (FONTS as any)[f] || p.film?.brandFonts?.[f]);
     const logo = p.visuals.find((v) => v.use && v.kind === 'logo' && v.id === p.intake.logoVisual) || p.visuals.find((v) => v.use && v.kind === 'logo');
     const assets: Record<string, string> = Object.fromEntries(p.visuals.filter((v) => v.use).map((v) => [v.id, v.id]));
     if (logo) assets.logo = logo.id;
@@ -496,17 +498,55 @@ async function review(run: Run, fmt?: string) {
     }
     const cols = 8; const tw = 200; const th = Math.round((tw * H) / W);
     const sheet = await ffmpeg(['-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=${tw}:${th},tile=${cols}x${Math.ceil(times.length / cols)}:padding=4:color=white`, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-'], Buffer.concat(shots));
+    // every scene change, frame by frame around the cut: a handover can dip to an empty frame for a few frames, which a
+    // sheet sampled once a second never shows (found on a direct film: three near-black cuts, caught only on the mp4)
+    const cuts = sceneCuts(p.film, total); const rows: Buffer[] = []; const dips: number[] = [];
+    for (const c of cuts) {
+      const level: number[] = [];
+      for (const d of [-0.2, -0.1, 0, 0.1, 0.2]) {
+        await page.evaluate((x: number) => (window as any).render(x), Math.max(0, Math.min(total - 0.04, c + d)));
+        const shot = await page.screenshot({ type: 'jpeg', quality: 75 });
+        level.push(await busy(shot, W, H));
+        if (d === -0.2 || d === 0 || d === 0.2) rows.push(shot);
+      }
+      if (isDip(level)) dips.push(c);
+    }
+    let cutSheet: Buffer | null = null;
+    if (cuts.length) cutSheet = await ffmpeg(['-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=${Math.round(tw * 0.8)}:${Math.round(th * 0.8)},tile=6x${Math.ceil(cuts.length / 2)}:padding=4:color=white`, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-'], Buffer.concat(rows));
     const progErr = await page.evaluate(() => (window as any).__programErrors || []).catch(() => []);
     const all = [...new Set([...errors, ...progErr])];
     return { content: [
       { type: 'text', text: `The whole film, ${format}, ${times.length} frames left to right, top to bottom, ${cols} per row, at ${times.map((t) => t.toFixed(1)).join(', ')}s. Lines: ${(p.film.lines || []).map((l: any) => `${l.start.toFixed(1)}s “${l.text}”`).join(' · ')}` },
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: sheet.toString('base64') } },
       { type: 'text', text: `${holes.length ? `EMPTY MOMENTS (only background/caption): ${holes.map((t) => t.toFixed(1) + 's').join(', ')}.` : 'No empty moments.'}${all.length ? ` SCRIPT ERRORS: ${all.slice(0, 6).join(' | ')}` : ''}` },
+      ...(cutSheet ? [
+        { type: 'text', text: `EVERY SCENE CHANGE, two per row, each as three frames: 0.2s before, on the cut, 0.2s after. Cuts at ${cuts.map((t) => t.toFixed(2)).join(', ')}s. Look for leftovers of the last scene, half-drawn text, and frames that go empty.` },
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: cutSheet.toString('base64') } },
+        { type: 'text', text: dips.length ? `DIPS: at ${dips.map((t) => t.toFixed(2) + 's').join(', ')} the frame goes nearly empty during the change (one scene is gone before the next arrives). Overlap them or cut on the word.` : 'No dips at the scene changes.' },
+      ] : []),
     ] };
   } finally { await page.close().catch(() => {}); }
 }
 
 /** A frame whose upper 78% (above the caption band) is one flat colour. */
+/** Where the film changes scene: the scene list's starts, or the voice lines' when there is no list. */
+export function sceneCuts(film: any, total: number) {
+  const src = (film?.scenes?.length ? film.scenes.map((x: any) => +x.start) : (film?.lines || []).map((l: any) => +l.start)).filter((t: number) => t > 0.3 && t < total - 0.3).sort((a: number, b: number) => a - b);
+  const out: number[] = []; for (const t of src) if (!out.length || t - out[out.length - 1] > 0.4) out.push(t);
+  return out.slice(0, 16);
+}
+/** A cut that dips: the frames on the cut hold much less than both sides (levels at -0.2, -0.1, 0, +0.1, +0.2s). */
+export function isDip(level: number[]) {
+  const [a, , , , e] = level; const inner = Math.min(level[1], level[2], level[3]); const outer = Math.min(a, e);
+  return outer >= 6 && inner < outer * 0.5; // measured: a dip frame ~6 between scenes of 16-32; a clean handover stays above half
+}
+/** How much is on screen above the captions: the spread of grey levels (a flat or near-black frame is about 0-3). */
+async function busy(shot: Buffer, W: number, H: number) {
+  const px = await ffmpeg(['-i', '-', '-vf', `crop=${W}:${Math.round(H * 0.78)}:0:0,scale=48:48,format=gray`, '-f', 'rawvideo', '-'], shot);
+  let m = 0; for (const v of px) m += v; m /= px.length; let sd = 0; for (const v of px) sd += (v - m) ** 2;
+  return Math.sqrt(sd / px.length);
+}
+
 async function flat(shot: Buffer, W: number, H: number) {
   const px = await ffmpeg(['-i', '-', '-vf', `crop=${W}:${Math.round(H * 0.78)}:0:0,scale=48:48,format=gray`, '-f', 'rawvideo', '-'], shot);
   let m = 0; for (const v of px) m += v; m /= px.length; let sd = 0; for (const v of px) sd += (v - m) ** 2;

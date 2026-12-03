@@ -3,6 +3,7 @@
 // project's chat. Claude interprets free-form messages; a rule-based interpreter keeps it usable without a key.
 import '../system/context';
 import { attachToProject, suggestForProject, saveSourceVisuals } from '../library/library';
+import { loadBrandFonts } from '../film/fonts';
 import { projectMeta } from '@truecut/db';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -563,6 +564,11 @@ async function gather(pid: string, items: Attachment[], pr: Prog, jobId?: string
   if (ws) {
     const n = await saveSourceVisuals(pid, ws, jobId ? (await getJob(jobId).catch(() => null))?.createdBy || null : null).catch((e) => { console.error('[library] save', e?.message); return 0; });
     if (n) await pr.step(`Saved ${n} image${n > 1 ? 's' : ''} from the site to the team Library for next time`);
+  }
+  // the brand's own type, when its site is set in open fonts
+  if (items.some((x) => x.kind === 'url')) {
+    const r = await loadBrandFonts(pid).catch((e) => { console.error('[fonts]', e?.message); return { added: [] as string[], missing: [] as string[] }; });
+    if (r.added.length) await pr.step(`Loaded the brand's fonts: ${r.added.join(', ')}`);
   }
 }
 

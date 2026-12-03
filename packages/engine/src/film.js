@@ -51,8 +51,9 @@ export function mount(wrap, comp, opts) {
   const ready = (async () => {
     const fontData = {};
     for (const fam of f.fonts || []) {
-      const def = FONTS[fam]; if (!def) continue; fontData[fam] = [];
-      for (const [w, file, wmax, style] of def.files) { try { fontData[fam].push({ data: await toData(`${opts.fontBase || './fonts/'}${file}.woff2`), weight: wmax ? `${w} ${wmax}` : w, style }); } catch { /* a missing face falls back */ } }
+      // the brand's own fonts (fetched from the site's type into the project) load like assets; the rest are bundled
+      const own = f.brandFonts && f.brandFonts[fam]; const def = own ? { files: own } : FONTS[fam]; if (!def) continue; fontData[fam] = [];
+      for (const [w, file, wmax, style] of def.files) { try { fontData[fam].push({ data: await toData(own ? assetUrl(file) : `${opts.fontBase || './fonts/'}${file}.woff2`), weight: wmax ? `${w} ${wmax}` : w, style }); } catch { /* a missing face falls back */ } }
     }
     const assets = {};
     for (const [name, file] of Object.entries(f.assets || {})) { try { assets[name] = await toData(assetUrl(file)); } catch { /* an unreadable asset is simply absent */ } }

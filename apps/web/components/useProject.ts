@@ -25,9 +25,18 @@ export function useProject(id: string) {
   const pending = useRef<Partial<Project>>({});
   const timer = useRef<any>(null);
 
+  // A refresh that fails or comes back without a project (a deploy restarting the server, a sign-in token being
+  // renewed) keeps the last good project on screen and tries again on the next tick. Only a failure on the first load
+  // is shown, and the next good refresh clears it. (A bad refresh used to crash the page reading project.agentBusy,
+  // or leave "Please sign in" up until a reload.)
+  const loaded = useRef(false);
   const reload = useCallback(async () => {
-    try { const d = await api(`/api/projects/${id}`); if (Object.keys(pending.current).length) d.project = { ...d.project, ...pending.current }; setData(d); }
-    catch (e: any) { setErr(e.message); }
+    try {
+      const d = await api(`/api/projects/${id}`);
+      if (!d || !d.project) throw new Error('The project did not load. Trying again…');
+      if (Object.keys(pending.current).length) d.project = { ...d.project, ...pending.current };
+      loaded.current = true; setErr(''); setData(d);
+    } catch (e: any) { if (!loaded.current) setErr(e.message); }
   }, [id]);
   useEffect(() => { reload(); }, [reload]);
 

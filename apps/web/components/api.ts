@@ -3,8 +3,10 @@ export async function api<T = any>(url: string, opts: RequestInit & { json?: any
   const init: RequestInit = { ...opts };
   if (opts.json !== undefined) { init.body = JSON.stringify(opts.json); init.headers = { 'content-type': 'application/json', ...(opts.headers || {}) }; init.method = opts.method || 'POST'; }
   const r = await fetch(url, init);
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { code: j.code as string | undefined });
+  const j = await r.json().catch(() => undefined);
+  if (!r.ok) throw Object.assign(new Error(j?.error || `HTTP ${r.status}`), { code: j?.code as string | undefined });
+  // a success status with a body that isn't JSON (a restarting server's HTML page) is not an answer
+  if (j === undefined && r.status !== 204) throw Object.assign(new Error('Unexpected response from the server. Try again.'), { code: 'bad_response' });
   return j as T;
 }
 export const fileUrl = (pid: string, rel: string) => `/api/files/${pid}/${rel}`;

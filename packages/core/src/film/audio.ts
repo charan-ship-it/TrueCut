@@ -51,10 +51,18 @@ const LEVEL = { loud: -3, medium: -9, soft: -16 }; // peak dBFS of an effect in 
 /** Filter graph for a scored film. Inputs: the voice lines first (0..n-1), then each section's copies, then each effect.
  *  Sections loop their clip's sounding parts for their length, meet the next section with a short overlap so there is no
  *  dip, fade out into a deliberate silence, and duck under the voice; effects sit on top, not ducked. Output label [a]. */
-/** How long a section plays: to its end, plus a short overlap when the next section starts right there (no dip between). */
+/** How a section plays. Into the next section: a 1.5s crossfade past its end. Into a gap (the film's held beat) or the
+ *  end: it does NOT stop dead; it falls to a quiet held level (HOLD, about -18 dB) that carries the pause and gives way
+ *  when the next section arrives. A gap rendered as digital silence (-180 dB) sounded like the audio broke. */
+export const XF = 1.5; export const HOLD = 0.126;
 export function sectionSpan(s: { from: number; to: number }, all: { from: number; to: number }[], total: number) {
-  const joins = all.some((o) => o !== s && Math.abs(o.from - s.to) < 0.05);
-  return { joins, len: Math.max(0.5, Math.min(total, s.to + (joins ? 0.6 : 0)) - s.from) };
+  const later = all.filter((o) => o !== s && o.from >= s.to - 0.05).map((o) => o.from);
+  const next = later.length ? Math.min(...later) : total;
+  const joins = next - s.to < 0.05 && next < total;
+  const after = all.some((o) => o !== s && Math.abs(o.to - s.from) < 0.05); // a section hands over into this one
+  const holdEnd = Math.min(next, s.to + 4); // a long gap is carried for up to 4s, then falls away
+  const end = joins ? s.to + XF : holdEnd + (next < total ? 0.3 : 0);
+  return { joins, after, len: Math.max(0.5, Math.min(total, end) - s.from), A: s.to - s.from, B: holdEnd - s.from };
 }
 
 export function scoreGraph(starts: number[], total: number, secs: { from: number; to: number; parts: [number, number][] }[], fx: { start: number; gain: number }[]) {
@@ -66,16 +74,22 @@ export function scoreGraph(starts: number[], total: number, secs: { from: number
   let input = n; const beds: string[] = [];
   secs.forEach((s, i) => {
     if (!s.parts.length) return;
-    const { joins, len } = sectionSpan(s, secs, total);
+    const { joins, after, len, A, B } = sectionSpan(s, secs, total);
     const bg = bedGraph(input, s.parts, len, `s${i}r`); input += bg.copies;
-    const fin = s.from < 0.05 ? 0.6 : 0.25; const fout = joins ? 0.6 : Math.min(0.8, len / 3);
-    g.push(`${bg.graph};[s${i}r]${R},afade=t=in:d=${fin},afade=t=out:st=${Math.max(0, len - fout).toFixed(3)}:d=${fout},adelay=${ms(s.from)}|${ms(s.from)},asetpts=N/SR/TB[s${i}]`);
+    const fin = s.from < 0.05 ? 0.6 : after ? 1.0 : 0.25;
+    // into the next section: fade out across the crossfade; into a gap: fall to the held level, hold, then give way
+    const out = joins ? `afade=t=out:st=${A.toFixed(3)}:d=${XF}:curve=qsin`
+      : `volume='if(lt(t,${A.toFixed(3)}),1,if(lt(t,${(A + 0.5).toFixed(3)}),1-${(1 - HOLD).toFixed(3)}*(t-${A.toFixed(3)})/0.5,if(lt(t,${B.toFixed(3)}),${HOLD},max(0,${HOLD}*(1-(t-${B.toFixed(3)})/0.3)))))':eval=frame`;
+    // each section is levelled on its own BEFORE its fades and hold, so a bus normaliser cannot lift the held beat back up
+    // (loudnorm hands on audio in multi-second blocks and volume is evaluated once per block, so re-block it first or the
+    // whole block around the section's end keeps full volume and the hold never happens)
+    g.push(`${bg.graph};[s${i}r]${R},loudnorm=i=-20:tp=-5,${R},asetnsamples=n=1024:p=0,afade=t=in:d=${fin},${out},adelay=${ms(s.from)}|${ms(s.from)},asetpts=N/SR/TB[s${i}]`);
     beds.push(`[s${i}]`);
   });
   const fxl: string[] = [];
   fx.forEach((e, i) => { const k = input++; g.push(`[${k}]${R},volume=${e.gain.toFixed(4)},adelay=${ms(e.start)}|${ms(e.start)},asetpts=N/SR/TB[f${i}]`); fxl.push(`[f${i}]`); });
   if (beds.length) {
-    g.push(`${beds.join('')}amix=inputs=${beds.length}:normalize=0,apad=whole_dur=${total},atrim=0:${total},asetpts=N/SR/TB,loudnorm=i=-20:tp=-5,${R}[mu]`);
+    g.push(`${beds.join('')}amix=inputs=${beds.length}:normalize=0,apad=whole_dur=${total},atrim=0:${total},asetpts=N/SR/TB,${R}[mu]`);
     g.push(`[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1,asetpts=N/SR/TB[duck]`);
   } else g.push(`[key]anullsink`);
   const all = ['[vox]', ...(beds.length ? ['[duck]'] : []), ...fxl];
@@ -149,7 +163,7 @@ export function mixGraph(starts: number[], total: number, bg: { graph: string; c
 }
 
 /** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
-export const MIX_VERSION = 'm6';
+export const MIX_VERSION = 'm7';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {

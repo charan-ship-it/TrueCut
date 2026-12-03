@@ -82,7 +82,7 @@ async function level(file: string, from: number, to: number) {
 }
 
 describe('a film the director scored', () => {
-  it('plays music sections, a real silence between them, and effects exactly on their moment', async () => {
+  it('plays music sections, a held beat between them (quiet, never dead air), and effects exactly on their moment', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-score-'));
     try {
       const tone = async (name: string, f: number, d: number, vol = 0.3) => { const o = path.join(dir, name); await ffmpeg(['-f', 'lavfi', '-i', `sine=f=${f}:d=${d}`, '-af', `volume=${vol}`, o]); return o; };
@@ -94,7 +94,7 @@ describe('a film the director scored', () => {
       const total = 16; const starts = [1.0, 6.5];
       const secs = [{ from: 0, to: 4, f: tense }, { from: 5.5, to: 12, f: drive }, { from: 12, to: 16, f: lift }];
       const withParts = await Promise.all(secs.map(async (s) => ({ from: s.from, to: s.to, parts: await soundingParts(s.f) })));
-      const fx = [{ start: 4.6, gain: 1 }];
+      const fx = [{ start: 5.2, gain: 1 }];
       const graph = scoreGraph(starts, total, withParts, fx);
       const inputs = [...starts.flatMap(() => ['-i', voice]),
         ...secs.flatMap((s, i) => Array.from({ length: bedPlan(withParts[i].parts, sectionSpan(withParts[i], withParts, total).len).length }, () => ['-i', s.f]).flat()),
@@ -102,8 +102,12 @@ describe('a film the director scored', () => {
       const out = path.join(dir, 'mix.m4a');
       await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', String(total), '-c:a', 'aac', out]);
       expect((await decodeAudio(out, 8000)).length / 8000).toBeGreaterThan(total - 0.05);
-      expect(await level(out, 4.25, 4.55)).toBeLessThan(-45);       // the deliberate silence (no section, no voice)
-      expect(await level(out, 4.62, 4.85)).toBeGreaterThan(-25);    // the impact, on its moment
+      // the held beat between sections: much quieter than the music, but never dead air (a -180 dB gap sounded broken)
+      const body = await level(out, 2.9, 3.4); const held = await level(out, 4.55, 5.15);
+      expect(body - held).toBeGreaterThan(12); expect(held).toBeGreaterThan(-45);
+      let dead = 0; for (let t = 0.3; t < total - 0.5; t += 0.1) if (await level(out, t, t + 0.1) < -50) dead++;
+      expect(dead).toBe(0);
+      expect(await level(out, 5.22, 5.45)).toBeGreaterThan(held + 8); // the impact, on its moment, well above the hold
       expect(await quietest(out, 8.5, 11.5)).toBeGreaterThan(-35);  // a 3s clip looped through its 6.5s section
       expect(await quietest(out, 11.0, 13.0)).toBeGreaterThan(-35); // drive hands to lift with no dip
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

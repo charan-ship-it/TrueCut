@@ -19,6 +19,10 @@ describe('Claude errors people can act on', () => {
     expect(explainElevenError(401, '').code).toBe('invalid_key');
     expect(explainElevenError(400, '{"detail":{"status":"quota_exceeded"}}').code).toBe('no_credit');
     expect(explainElevenError(429, '').retryable).toBe(true);
+    // real 401s from ElevenLabs that are not a bad key (an account out of credits; a feature the plan lacks)
+    expect(explainElevenError(401, '{"detail":{"type":"invalid_request","code":"quota_exceeded","message":"This request exceeds your quota of 10000. You have 0 credits remaining, while 220 credits are required for this request.","status":"quota_exceeded"}}').code).toBe('no_credit');
+    expect(explainElevenError(401, '{"detail":{"type":"authorization_error","code":"subscription_required","message":"Output format is only available on the Creator tier and above.","status":"output_format_not_allowed"}}').code).toBe('plan_limit');
+    expect(explainElevenError(401, '{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}').code).toBe('invalid_key');
   });
 });
 

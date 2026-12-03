@@ -319,18 +319,24 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
     if (!secs.length && !fx.length) return text('Give at least one section (from, to, prompt) or effect (at, prompt).', true);
     run.log(`Scoring the film (${secs.length} music section${secs.length === 1 ? '' : 's'}, ${fx.length} sound effect${fx.length === 1 ? '' : 's'})`);
     note(run, 'soundtrack', `${secs.map((x: any) => `${x.from}-${x.to} ${x.prompt}`).join(' | ')}${fx.length ? ' || ' + fx.map((x: any) => `${x.lands ? '→' : ''}${x.at} ${x.prompt}`).join(' | ') : ''}`);
-    // a long section is generated as a loop and looped; a short one is one clip of about its length
-    const made = await Promise.all([
-      ...secs.map(async (x: any) => ({ ...x, file: await generateSound(pid, x.prompt, Math.min(30, x.to - x.from + 1.5), x.to - x.from > 28) })),
-    ]);
+    // a long section is generated as a loop and looped; a short one is one clip of about its length. Each cue stands on
+    // its own: one that fails (out of credits, a plan limit) never throws away the ones already made and paid for.
+    const failed: string[] = []; const why = (e: any) => String(e?.message || e).slice(0, 140);
+    const made: any[] = [];
+    const secRes = await Promise.allSettled(secs.map((x: any) => generateSound(pid, x.prompt, Math.min(30, x.to - x.from + 1.5), x.to - x.from > 28)));
+    secRes.forEach((r, k) => { const x: any = secs[k]; if (r.status === 'fulfilled') made.push({ ...x, file: r.value }); else failed.push(`music ${x.from}-${x.to}s "${x.prompt.slice(0, 50)}": ${why(r.reason)}`); });
     const madeFx: any[] = [];
-    for (let i = 0; i < fx.length; i += 4) madeFx.push(...await Promise.all(fx.slice(i, i + 4).map(async (x: any) => ({ at: x.at, prompt: x.prompt, lands: x.lands, level: x.level, file: await generateSound(pid, x.prompt, x.seconds, false) }))));
+    for (let i = 0; i < fx.length; i += 4) {
+      const batch = fx.slice(i, i + 4); const res = await Promise.allSettled(batch.map((x: any) => generateSound(pid, x.prompt, x.seconds, false)));
+      res.forEach((r, k) => { const x: any = batch[k]; if (r.status === 'fulfilled') madeFx.push({ at: x.at, prompt: x.prompt, lands: x.lands, level: x.level, file: r.value }); else failed.push(`effect at ${x.at}s "${x.prompt.slice(0, 50)}": ${why(r.reason)}`); });
+    }
+    if (!made.length && !madeFx.length) return text(`No sound could be made, so the film keeps the soundtrack it had. ${failed.slice(0, 3).join(' · ')}`, true);
     const score: Score = { sections: made.map((x: any) => ({ from: x.from, to: x.to, prompt: x.prompt, file: x.file })), effects: madeFx };
     await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), score }; pp.audioHash = undefined; });
     const gaps: string[] = []; let at = 0;
     for (const x of [...score.sections].sort((m, n) => m.from - n.from)) { if (x.from - at >= 0.8) gaps.push(`${at.toFixed(1)}-${x.from.toFixed(1)}s`); at = Math.max(at, x.to); }
     if (total - at >= 0.8) gaps.push(`${at.toFixed(1)}-${total.toFixed(1)}s`);
-    return text(`Soundtrack set: ${score.sections.length} music section(s), ${score.effects.length} effect(s).${gaps.length ? ` No music (silence under the voice) at ${gaps.join(', ')}: make sure that is meant.` : ''} The mix is rebuilt for the preview.`);
+    return text(`Soundtrack set: ${score.sections.length} music section(s), ${score.effects.length} effect(s).${failed.length ? ` NOT MADE (${failed.length}): ${failed.join(' · ')}. Call set_soundtrack again to retry them (what was made is kept and costs nothing again), or work without them.` : ''}${gaps.length ? ` No music (silence under the voice) at ${gaps.join(', ')}: make sure that is meant.` : ''} The mix is rebuilt for the preview.`);
   }
   if (name === 'set_music') {
     const prompt = String(a.prompt || '').slice(0, 400); run.log('Making the music bed'); note(run, 'music', prompt);

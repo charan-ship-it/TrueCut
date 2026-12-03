@@ -26,6 +26,63 @@ export async function generateBed(prompt: string): Promise<Buffer> {
   return Buffer.from(await r.arrayBuffer());
 }
 
+/** One sound from a prompt: a music section (loopable when long) or a sound effect. Cached by what was asked, so a revised
+ *  soundtrack that keeps a cue does not pay for it again. Returns the project-relative file. */
+export async function generateSound(pid: string, prompt: string, seconds: number, loop: boolean) {
+  const dur = Math.max(0.5, Math.min(30, Math.round(seconds * 10) / 10));
+  const rel = `film/sound/${crypto.createHash('sha1').update(JSON.stringify([prompt, dur, loop])).digest('hex').slice(0, 12)}.mp3`;
+  if (fs.existsSync(projectPath(pid, rel))) return rel;
+  const ask = (extra: Record<string, any>) => elevenFetch('/sound-generation', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: prompt, duration_seconds: dur, prompt_influence: 0.55, ...extra }), operation: loop ? 'music' : 'sfx', what: loop ? 'Making the music' : 'Making a sound effect', units: dur, unitKind: 'seconds' });
+  let r: Response;
+  if (loop) { try { r = await ask({ loop: true, model_id: 'eleven_text_to_sound_v2' }); } catch (e: any) { if (e?.code !== 'bad_request') throw e; r = await ask({}); } }
+  else r = await ask({});
+  fs.mkdirSync(projectPath(pid, 'film/sound'), { recursive: true });
+  fs.writeFileSync(projectPath(pid, rel), Buffer.from(await r.arrayBuffer()));
+  return rel;
+}
+
+/** A score the director wrote: music sections in film seconds (gaps between them are deliberate silence) and sound
+ *  effects placed on moments (an impact AT a time; a riser or whoosh that LANDS on a time, i.e. ends there). */
+export type ScoreSection = { from: number; to: number; prompt: string; file: string };
+export type ScoreEffect = { at: number; prompt: string; file: string; lands?: boolean; level?: 'loud' | 'medium' | 'soft' };
+export type Score = { sections: ScoreSection[]; effects: ScoreEffect[] };
+const LEVEL = { loud: -3, medium: -9, soft: -16 }; // peak dBFS of an effect in the mix
+
+/** Filter graph for a scored film. Inputs: the voice lines first (0..n-1), then each section's copies, then each effect.
+ *  Sections loop their clip's sounding parts for their length, meet the next section with a short overlap so there is no
+ *  dip, fade out into a deliberate silence, and duck under the voice; effects sit on top, not ducked. Output label [a]. */
+/** How long a section plays: to its end, plus a short overlap when the next section starts right there (no dip between). */
+export function sectionSpan(s: { from: number; to: number }, all: { from: number; to: number }[], total: number) {
+  const joins = all.some((o) => o !== s && Math.abs(o.from - s.to) < 0.05);
+  return { joins, len: Math.max(0.5, Math.min(total, s.to + (joins ? 0.6 : 0)) - s.from) };
+}
+
+export function scoreGraph(starts: number[], total: number, secs: { from: number; to: number; parts: [number, number][] }[], fx: { start: number; gain: number }[]) {
+  const n = starts.length; const ms = (x: number) => Math.round(Math.max(0, x) * 1000);
+  const R = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=N/SR/TB';
+  const g: string[] = [];
+  g.push(n ? `${starts.map((t, i) => `[${i}]aresample=48000,asetpts=N/SR/TB,afade=t=in:d=0.015,adelay=${ms(t)}|${ms(t)},asetpts=N/SR/TB[d${i}]`).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9,${R},asplit=2[vox][key]`
+    : `anullsrc=r=48000:cl=stereo,atrim=0:${total},asplit=2[vox][key]`);
+  let input = n; const beds: string[] = [];
+  secs.forEach((s, i) => {
+    if (!s.parts.length) return;
+    const { joins, len } = sectionSpan(s, secs, total);
+    const bg = bedGraph(input, s.parts, len, `s${i}r`); input += bg.copies;
+    const fin = s.from < 0.05 ? 0.6 : 0.25; const fout = joins ? 0.6 : Math.min(0.8, len / 3);
+    g.push(`${bg.graph};[s${i}r]${R},afade=t=in:d=${fin},afade=t=out:st=${Math.max(0, len - fout).toFixed(3)}:d=${fout},adelay=${ms(s.from)}|${ms(s.from)},asetpts=N/SR/TB[s${i}]`);
+    beds.push(`[s${i}]`);
+  });
+  const fxl: string[] = [];
+  fx.forEach((e, i) => { const k = input++; g.push(`[${k}]${R},volume=${e.gain.toFixed(4)},adelay=${ms(e.start)}|${ms(e.start)},asetpts=N/SR/TB[f${i}]`); fxl.push(`[f${i}]`); });
+  if (beds.length) {
+    g.push(`${beds.join('')}amix=inputs=${beds.length}:normalize=0,apad=whole_dur=${total},atrim=0:${total},asetpts=N/SR/TB,loudnorm=i=-20:tp=-5,${R}[mu]`);
+    g.push(`[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1,asetpts=N/SR/TB[duck]`);
+  } else g.push(`[key]anullsink`);
+  const all = ['[vox]', ...(beds.length ? ['[duck]'] : []), ...fxl];
+  g.push(`${all.join('')}amix=inputs=${all.length}:normalize=0:duration=first,asetpts=N/SR/TB,alimiter=limit=0.89,apad[a]`);
+  return g.join(';');
+}
+
 /** A neutral bed when Claude did not ask for one, in the mood of the brief. */
 async function ensureMusic(pid: string) {
   const p = await getProject(pid); const f = p.film || {};
@@ -96,6 +153,8 @@ export const MIX_VERSION = 'm6';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {
+  const scored = await getProject(pid).then((p) => p.film?.score as Score | undefined);
+  if (scored && (scored.sections?.length || scored.effects?.length)) return scoreAudio(pid, scored);
   const music = await ensureMusic(pid).catch(() => null);
   const p = await getProject(pid); const f = p.film || {};
   const lines = (f.lines || []).filter((l: any) => l.file && fs.existsSync(projectPath(pid, l.file)));
@@ -109,6 +168,35 @@ export async function filmAudio(pid: string) {
     const bg = bed ? bedGraph(lines.length, parts, total, 'bed') : null;
     const inputs = [...lines.flatMap((l: any) => ['-i', projectPath(pid, l.file)]), ...(bed && bg ? Array.from({ length: bg.copies }, () => ['-i', projectPath(pid, bed)]).flat() : [])];
     const graph = mixGraph(lines.map((l: any) => l.start), total, bg);
+    await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', total.toFixed(3), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
+  }
+  await updateProject(pid, (pp) => { pp.audioFile = rel; pp.audioHash = key; if (pp.film) pp.film.mixVersion = MIX_VERSION; });
+  return rel;
+}
+
+/** The soundtrack of a film the director scored: its sections, silences and effects, under and around the voice. */
+async function scoreAudio(pid: string, score: Score) {
+  const p = await getProject(pid); const f = p.film || {}; const total = Number(f.total) || 0;
+  const lines = (f.lines || []).filter((l: any) => l.file && fs.existsSync(projectPath(pid, l.file)));
+  const sections = (score.sections || []).filter((s) => s.file && fs.existsSync(projectPath(pid, s.file)) && s.to > s.from && s.from < total);
+  const effects = (score.effects || []).filter((e) => e.file && fs.existsSync(projectPath(pid, e.file)) && e.at >= 0 && e.at <= total);
+  const secs = await Promise.all(sections.map(async (s) => ({ from: s.from, to: Math.min(s.to, total), parts: await soundingParts(projectPath(pid, s.file)).catch(() => [] as [number, number][]) })));
+  // effects: placed by their start (or so they end on their moment), each scaled to its level by its own peak
+  const fx = await Promise.all(effects.map(async (e) => {
+    const pcm = await decodeAudio(projectPath(pid, e.file), 16000); let peak = 0; for (const v of pcm) peak = Math.max(peak, Math.abs(v));
+    const dur = pcm.length / 16000; const target = Math.pow(10, LEVEL[e.level || 'medium'] / 20);
+    return { start: e.lands ? e.at - dur : e.at, gain: peak > 1e-4 ? target / peak : 0 };
+  }));
+  const key = crypto.createHash('sha1').update(JSON.stringify([lines.map((l: any) => [l.file, l.start]), total, sections.map((s) => [s.file, s.from, s.to]), effects.map((e) => [e.file, e.at, e.lands, e.level]), secs.map((s) => s.parts), MIX_VERSION])).digest('hex').slice(0, 12);
+  const rel = `film/mix-${key}.m4a`;
+  if (!fs.existsSync(projectPath(pid, rel))) {
+    fs.mkdirSync(projectPath(pid, 'film'), { recursive: true });
+    const inputs = [
+      ...lines.flatMap((l: any) => ['-i', projectPath(pid, l.file)]),
+      ...sections.flatMap((s, i) => { if (!secs[i].parts.length) return []; const { len } = sectionSpan(secs[i], secs, total); return Array.from({ length: bedPlan(secs[i].parts, len).length }, () => ['-i', projectPath(pid, s.file)]).flat(); }),
+      ...effects.flatMap((e) => ['-i', projectPath(pid, e.file)]),
+    ];
+    const graph = scoreGraph(lines.map((l: any) => l.start), total, secs, fx);
     await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', total.toFixed(3), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
   }
   await updateProject(pid, (pp) => { pp.audioFile = rel; pp.audioHash = key; if (pp.film) pp.film.mixVersion = MIX_VERSION; });

@@ -27,7 +27,7 @@ import { corpus } from '../sources/corpus';
 import { briefBlock } from '../director/brief';
 import { brandBlock } from '../brand/language';
 import { slog } from '../system/log';
-import { filmAudio, generateBed } from './audio';
+import { filmAudio, generateBed, generateSound, type Score } from './audio';
 import { projectSkills, toggleSkill, useBuiltins, skillBlock, slugify } from '../skills/skills';
 import { BUILTIN_SKILLS } from '../skills/builtin';
 import { listLibrary } from '@truecut/db';
@@ -39,7 +39,7 @@ const DIMS: Record<string, [number, number]> = { '4x5': [1080, 1350], '9x16': [1
 export const filmEnabled = () => !!config.anthropicKey && process.env.TRUECUT_FILM !== '0';
 
 // ───────────────────────── what Claude is told ─────────────────────────
-const METHOD = `You are Nick, the director inside TrueCut. You make short marketing films with the person in a chat, the way a top motion designer, copywriter and editor would together: one idea, real proof, the brand's own look, every beat landing on the spoken word. You do the work yourself with the tools, and you look at your own film and fix it before you show it.
+const METHOD = `You are Nick, the director inside TrueCut. You make marketing films with the person in a chat, the way a top motion designer, copywriter and editor would together: one idea, real proof, the brand's own look, every beat landing on the spoken word. You do the work yourself with the tools, and you look at your own film and fix it before you show it.
 
 THE CONVERSATION
 - Each time the person writes, you get the whole conversation, your own notes from earlier turns, what is already made, and what you can read. Their words are the brief: use what they actually said, in their terms, and keep to every constraint they gave (it still holds in later turns unless they change it).
@@ -53,16 +53,23 @@ THE CONVERSATION
 HOW YOU MAKE A FILM (in this order)
 1. Understand the company. Read the sources. The home page usually only hints at the proof (a report, a customer story, a product page): read_page those links (they are listed under each page) to get the real numbers, names and quotes. Read at least the two pages that hold the strongest proof. A consultancy is not a product; a feature is not the company.
 2. Decide ONE idea yourself: the single thing the viewer should feel and remember, and the proof that earns it. Public customer stories on the company's own site are usable proof unless the person said otherwise.
-3. Write the script as spoken lines, written for the ear: short, natural, one thought per line, usually 4-12 words. Total words about 1.9 x the target seconds. Numbers as digits in "text" and spelled out in "say" ("21%" → "twenty-one percent"). Then record_voice. Its timings are the truth: everything is cut to them.
-4. Design and write the film with write_film: ONE composition for the whole film (see THE COMPOSITION). Scenes flow into each other (wipes, colour floods, elements that carry over), in the brand's colours and type, with the real logo.
-5. Review the WHOLE film with review (one sheet, a frame every second): pacing, scale, repetition, empty or crowded moments, anything left over from the previous scene. Then look closely at the moments that matter: the first frame, each key word, EVERY transition (just before, during, just after), the held last frame. Before each round of fixes, write down in a sentence or two what is wrong. Fix with edit_film (small) or write_film (big), then review again. Most first drafts need two or three rounds.
-6. When it is genuinely good, finish.
+3. Write the script as spoken lines, written for the ear: short, natural, one thought per line, usually 4-12 words. Total words about 1.9 x the target seconds. The target is the length they asked for. If they said long is fine, or asked for something big (premium, cinematic, a hook that holds to the end), let the story take the time it needs, usually 60-90 seconds, and set that length with settings: a big idea squeezed into 30-45 seconds becomes a rush of 2-second scenes. Numbers as digits in "text" and spelled out in "say" ("21%" → "twenty-one percent"). Then record_voice. Its timings are the truth: everything is cut to them.
+4. Score it with set_soundtrack (see SOUND) once the voice is recorded.
+5. Design and write the film with write_film: ONE composition for the whole film (see THE COMPOSITION). Scenes flow into each other (wipes, colour floods, elements that carry over), in the brand's colours and type, with the real logo.
+6. Review the WHOLE film with review (one sheet, a frame every second): pacing, scale, repetition, empty or crowded moments, anything left over from the previous scene. Then look closely at the moments that matter: the first frame, each key word, EVERY transition (just before, during, just after), the held last frame. Before each round of fixes, write down in a sentence or two what is wrong. Fix with edit_film (small) or write_film (big), then review again. Most first drafts need two or three rounds.
+7. When it is genuinely good, finish.
 
 CRAFT (what separates a film from slides)
 - Each scene is ONE picture that SHOWS its line with the sound off, drawn from this company's world: a share of people as a grid of 100 with the right number lit, a rollout as a map or globe filling up, a before/after as two states of the same object. Not a list of cards, not boxes and arrows.
 - Fill the frame. The key picture or number takes most of the frame and sits on the optical centre: headlines about 90-130px, hero numbers 160px or more, light display weights. Never small text parked in a corner with empty space around it.
 - Something new happens at least every 2-3 seconds; no scene holds still longer than about 6 seconds.
 - Motion lands on the spoken word that it shows (TC.at("word")).
+- Give the film's turn a real beat. Before the line that turns it (the reveal, the answer to the hook), leave 1-1.5 seconds of silence in record_voice's gaps, let the music drop out or hold there, and let the picture hold still or go dark; then hit. Vary the pauses: the same short gap before every line sounds like a list being read.
+
+SOUND (half of what makes a film feel premium)
+- Score the film like an editor with set_soundtrack, not one loop under everything. Music in sections that follow the story: tension or curiosity under the hook, a drop or lift on the turn, momentum through the middle, a swell for the payoff, a clean ending that carries the last frame. A stretch with no section is silence: use that on purpose for the beat before the turn, never by accident.
+- Sound effects on the moments that matter, a few and well placed: an impact on the reveal, a riser or whoosh that lands on it, a whoosh on a big transition, a soft click when something on screen is pressed, ticked or stamped. Put each one on the frame that shows it (the same time as the motion).
+- The soundtrack is timed to the voice: set it after record_voice, and set it again if you re-record.
 
 THE COMPOSITION (write_film)
 - A document body: <style>, markup and <script>. It must define window.seek = function (t) { ... } that draws the WHOLE film at second t. It is a pure function of t: the same t always draws the same frame. setTimeout, setInterval, requestAnimationFrame and Date are disabled; Math.random is seeded. Compute every style from t in seek.
@@ -92,6 +99,9 @@ const TOOLS: any[] = [
     voice: { type: 'string', description: 'voice id from the list (defaults to the one cast for this project)' },
     gaps: { type: 'array', items: { type: 'number' }, description: 'seconds of silence BEFORE each line (the first one is the lead-in); default 0.35 each. Give a breath where the film turns.' },
     hold: { type: 'number', description: 'seconds the last frame holds after the last word (default 3)' } } } },
+  { name: 'set_soundtrack', description: 'Score the film like an editor: music in sections that follow the story, and sound effects on the moments that matter. Replaces any earlier soundtrack (and set_music). Times are film seconds from record_voice; set it after the voice, and again if you re-record. Stretches with no section are silence.', input_schema: { type: 'object', required: ['sections'], properties: {
+    sections: { type: 'array', maxItems: 6, items: { type: 'object', required: ['from', 'to', 'prompt'], properties: { from: { type: 'number' }, to: { type: 'number' }, prompt: { type: 'string', description: 'the music for this stretch: mood, instruments, energy, tempo; instrumental only (e.g. "tense low pulse, ticking clock, muffled sub, no drums")' } } }, description: 'music sections in order; leave a gap between two where the film holds its breath' },
+    effects: { type: 'array', maxItems: 14, items: { type: 'object', required: ['at', 'prompt'], properties: { at: { type: 'number' }, prompt: { type: 'string', description: 'the sound, e.g. "huge deep cinematic boom impact with sub drop", "short reverse whoosh riser", "soft UI click"' }, seconds: { type: 'number', description: 'length, 0.5-5 (default 2)' }, lands: { type: 'boolean', description: 'true: the sound ENDS at "at" (a riser or whoosh into a hit); false (default): it starts at "at"' }, level: { type: 'string', enum: ['loud', 'medium', 'soft'] } } }, description: 'sound effects on moments: an impact on the reveal, a riser landing on it, a whoosh on a big transition, a click when something on screen is pressed' } } } },
   { name: 'set_music', description: 'Generate the music bed under the voice (an instrumental loop). Describe the mood, instruments and tempo that suit this brand and idea. Optional; without it a neutral bed is used.', input_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string' } } } },
   { name: 'write_film', description: 'Write (or rewrite) the whole film composition. See THE COMPOSITION.', eager_input_streaming: true, input_schema: { type: 'object', required: ['html', 'fonts', 'scenes', 'text'], properties: {
     html: { type: 'string', description: 'the document body: <style>, markup, <script> defining window.seek(t)' },
@@ -223,7 +233,7 @@ async function context(p: Project, voices: any[], said: string) {
   parts.push(`WHAT THEY JUST SAID: “${said}”`);
   if (f.notes) parts.push(`YOUR NOTES FROM EARLIER TURNS\n${f.notes}`);
   parts.push(`THIS VIDEO: title “${p.name}” · target ${i.length}s · frame ${W}x${H} (${filmFormat(p)})${i.formats?.length > 1 ? ` · they also want ${i.formats.filter((x: string) => x !== filmFormat(p)).join(', ')}` : ''}${say ? `\nPronounce: ${say} (use these respellings in "say")` : ''}`);
-  if (f.html) parts.push(`THE CURRENT FILM (${W}x${H}, ${f.total}s, version ${f.version || 1})\nScript and timings:\n${(f.lines || []).map((l: any) => `${l.start.toFixed(2)}-${l.end.toFixed(2)} ${l.text}${l.say && l.say !== l.text ? ` (say: ${l.say})` : ''}`).join('\n')}\nScenes: ${(f.scenes || []).map((s: any) => `${s.name} ${s.start}-${s.end}`).join(' · ')}\nFonts: ${(f.fonts || []).join(', ')} · Voice: ${f.voice || cast}${f.musicPrompt ? ` · Music: ${f.musicPrompt}` : ''}\n\nComposition:\n${f.html}`);
+  if (f.html) parts.push(`THE CURRENT FILM (${W}x${H}, ${f.total}s, version ${f.version || 1})\nScript and timings:\n${(f.lines || []).map((l: any) => `${l.start.toFixed(2)}-${l.end.toFixed(2)} ${l.text}${l.say && l.say !== l.text ? ` (say: ${l.say})` : ''}`).join('\n')}\nScenes: ${(f.scenes || []).map((s: any) => `${s.name} ${s.start}-${s.end}`).join(' · ')}\nFonts: ${(f.fonts || []).join(', ')} · Voice: ${f.voice || cast}${f.score ? `\nSoundtrack: ${(f.score.sections || []).map((x: any) => `${x.from}-${x.to}s ${x.prompt}`).join(' | ')}${(f.score.effects || []).length ? ` · effects: ${f.score.effects.map((x: any) => `${x.lands ? 'lands ' : ''}${x.at}s ${x.prompt}`).join(' | ')}` : ''}` : f.musicPrompt ? ` · Music: ${f.musicPrompt}` : ''}\n\nComposition:\n${f.html}`);
   const looks = p.sources.filter((s: any) => s.meta?.look);
   parts.push(`THE BRAND'S OWN LOOK (measured on their site)\n${looks.map((s: any) => `${s.label}: type ${JSON.stringify(s.meta.look)}${s.meta.palette ? ` · colours by use: ${s.meta.palette.join(', ')}` : ''}${s.meta.brandColor ? ` · button colour ${s.meta.brandColor}` : ''}`).join('\n') || '(no site read yet)'}${brandBlock(p).trim() ? '\n' + brandBlock(p).trim() : ''}`);
   const vis = p.visuals.filter((v) => v.use).map((v) => `- ${assetName(p, v)}: ${v.kind}, ${v.w}x${v.h}${v.origin?.startsWith('upload') || v.origin === 'upload' ? ' · UPLOADED BY THE PERSON' : ''}${v.description ? ` · ${v.description}` : ''}`).join('\n');
@@ -299,12 +309,33 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
   }
   if (name === 'review') return review(run, a.format);
   if (name === 'record_voice') return recordVoice(run, a);
+  if (name === 'set_soundtrack') {
+    const p0 = await getProject(pid); const total = Number(p0.film?.total) || 0;
+    if (!total) return text('Record the voice first: the soundtrack is timed to it.', true);
+    const secs = (Array.isArray(a.sections) ? a.sections : []).slice(0, 6).map((x: any) => ({ from: Math.max(0, +x.from || 0), to: Math.min(total, +x.to || 0), prompt: String(x.prompt || '').slice(0, 400) })).filter((x: any) => x.prompt && x.to - x.from >= 1);
+    const fx = (Array.isArray(a.effects) ? a.effects : []).slice(0, 14).map((x: any) => ({ at: Math.max(0, Math.min(total, +x.at || 0)), prompt: String(x.prompt || '').slice(0, 300), seconds: Math.max(0.5, Math.min(5, +x.seconds || 2)), lands: !!x.lands, level: ['loud', 'medium', 'soft'].includes(x.level) ? x.level : 'medium' })).filter((x: any) => x.prompt);
+    if (!secs.length && !fx.length) return text('Give at least one section (from, to, prompt) or effect (at, prompt).', true);
+    run.log(`Scoring the film (${secs.length} music section${secs.length === 1 ? '' : 's'}, ${fx.length} sound effect${fx.length === 1 ? '' : 's'})`);
+    note(run, 'soundtrack', `${secs.map((x: any) => `${x.from}-${x.to} ${x.prompt}`).join(' | ')}${fx.length ? ' || ' + fx.map((x: any) => `${x.lands ? '→' : ''}${x.at} ${x.prompt}`).join(' | ') : ''}`);
+    // a long section is generated as a loop and looped; a short one is one clip of about its length
+    const made = await Promise.all([
+      ...secs.map(async (x: any) => ({ ...x, file: await generateSound(pid, x.prompt, Math.min(30, x.to - x.from + 1.5), x.to - x.from > 28) })),
+    ]);
+    const madeFx: any[] = [];
+    for (let i = 0; i < fx.length; i += 4) madeFx.push(...await Promise.all(fx.slice(i, i + 4).map(async (x: any) => ({ at: x.at, prompt: x.prompt, lands: x.lands, level: x.level, file: await generateSound(pid, x.prompt, x.seconds, false) }))));
+    const score: Score = { sections: made.map((x: any) => ({ from: x.from, to: x.to, prompt: x.prompt, file: x.file })), effects: madeFx };
+    await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), score }; pp.audioHash = undefined; });
+    const gaps: string[] = []; let at = 0;
+    for (const x of [...score.sections].sort((m, n) => m.from - n.from)) { if (x.from - at >= 0.8) gaps.push(`${at.toFixed(1)}-${x.from.toFixed(1)}s`); at = Math.max(at, x.to); }
+    if (total - at >= 0.8) gaps.push(`${at.toFixed(1)}-${total.toFixed(1)}s`);
+    return text(`Soundtrack set: ${score.sections.length} music section(s), ${score.effects.length} effect(s).${gaps.length ? ` No music (silence under the voice) at ${gaps.join(', ')}: make sure that is meant.` : ''} The mix is rebuilt for the preview.`);
+  }
   if (name === 'set_music') {
     const prompt = String(a.prompt || '').slice(0, 400); run.log('Making the music bed'); note(run, 'music', prompt);
     const buf = await generateBed(prompt);
     fs.mkdirSync(projectPath(pid, 'film'), { recursive: true });
     fs.writeFileSync(projectPath(pid, 'film/music.mp3'), buf);
-    await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), music: 'film/music.mp3', musicPrompt: prompt }; });
+    await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), music: 'film/music.mp3', musicPrompt: prompt, score: undefined }; pp.audioHash = undefined; });
     return text('Music bed ready (it loops under the voice at a low level).');
   }
   if (name === 'write_film' || name === 'edit_film') {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { soundingParts, bedGraph, mixGraph } from '../src/film/audio';
+import { soundingParts, bedGraph, mixGraph, scoreGraph, sectionSpan, bedPlan } from '../src/film/audio';
 import { ffmpeg, decodeAudio } from '../src/render/media';
 
 /** The quietest 0.25s window between from and to, in dBFS. */
@@ -70,6 +70,42 @@ describe('the music bed under a film', () => {
       // each line's sound begins at its start plus the 50ms lead-in the file has
       for (const t of starts) expect(Math.abs(onset(t - 0.3) - (t + 0.05))).toBeLessThan(0.04);
       expect(Math.abs(pcm.length / sr - total)).toBeLessThan(0.05);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+/** Loudness (dBFS) of the window from..to. */
+async function level(file: string, from: number, to: number) {
+  const sr = 8000; const pcm = await decodeAudio(file, sr); let q = 0, n = 0;
+  for (let i = Math.round(from * sr); i < Math.min(pcm.length, Math.round(to * sr)); i++) { q += pcm[i] * pcm[i]; n++; }
+  return 20 * Math.log10(Math.sqrt(q / Math.max(1, n)) + 1e-9);
+}
+
+describe('a film the director scored', () => {
+  it('plays music sections, a real silence between them, and effects exactly on their moment', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-score-'));
+    try {
+      const tone = async (name: string, f: number, d: number, vol = 0.3) => { const o = path.join(dir, name); await ffmpeg(['-f', 'lavfi', '-i', `sine=f=${f}:d=${d}`, '-af', `volume=${vol}`, o]); return o; };
+      const voice = await tone('vo.wav', 440, 1.5);
+      const tense = await tone('tense.wav', 110, 10);        // long enough for its section
+      const drive = await tone('drive.wav', 220, 3);         // must loop to fill 5.5-12
+      const lift = await tone('lift.wav', 330, 12);          // starts exactly where drive ends: no dip between
+      const hit = path.join(dir, 'hit.wav'); await ffmpeg(['-f', 'lavfi', '-i', 'anoisesrc=d=0.3:a=0.8', hit]);
+      const total = 16; const starts = [1.0, 6.5];
+      const secs = [{ from: 0, to: 4, f: tense }, { from: 5.5, to: 12, f: drive }, { from: 12, to: 16, f: lift }];
+      const withParts = await Promise.all(secs.map(async (s) => ({ from: s.from, to: s.to, parts: await soundingParts(s.f) })));
+      const fx = [{ start: 4.6, gain: 1 }];
+      const graph = scoreGraph(starts, total, withParts, fx);
+      const inputs = [...starts.flatMap(() => ['-i', voice]),
+        ...secs.flatMap((s, i) => Array.from({ length: bedPlan(withParts[i].parts, sectionSpan(withParts[i], withParts, total).len).length }, () => ['-i', s.f]).flat()),
+        '-i', hit];
+      const out = path.join(dir, 'mix.m4a');
+      await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', String(total), '-c:a', 'aac', out]);
+      expect((await decodeAudio(out, 8000)).length / 8000).toBeGreaterThan(total - 0.05);
+      expect(await level(out, 4.25, 4.55)).toBeLessThan(-45);       // the deliberate silence (no section, no voice)
+      expect(await level(out, 4.62, 4.85)).toBeGreaterThan(-25);    // the impact, on its moment
+      expect(await quietest(out, 8.5, 11.5)).toBeGreaterThan(-35);  // a 3s clip looped through its 6.5s section
+      expect(await quietest(out, 11.0, 13.0)).toBeGreaterThan(-35); // drive hands to lift with no dip
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

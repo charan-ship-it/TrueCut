@@ -31,7 +31,9 @@ const nextConfig = {
       { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
     ];
     if (process.env.NODE_ENV === 'production' && !!process.env.RAILWAY_ENVIRONMENT_ID) h.push({ key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' });
-    return [{ source: '/:path*', headers: h }];
+    // The player (public/engine) changes with every deploy and is not content-hashed: with the default 4-hour cache a
+    // browser kept running the old player after a fix (pictures still fetched the old way). Revalidate every load.
+    return [{ source: '/:path*', headers: h }, { source: '/engine/:path*', headers: [{ key: 'Cache-Control', value: 'no-cache' }] }];
   },
   // workspace packages ship TypeScript source; Next compiles them
   transpilePackages: ['@truecut/shared', '@truecut/config', '@truecut/db', '@truecut/queue', '@truecut/core', '@truecut/engine', '@truecut/storage'],

@@ -48,6 +48,20 @@ export type ScoreEffect = { at: number; prompt: string; file: string; lands?: bo
 export type Score = { sections: ScoreSection[]; effects: ScoreEffect[] };
 const LEVEL = { loud: -3, medium: -9, soft: -16 }; // peak dBFS of an effect in the mix
 
+export type LevelledSection = { from: number; to: number; file: string; parts: [number, number][]; gain?: number; hold?: number };
+/** Each section: one constant gain to the music level; one that leads into a held beat: a hold that lands at HOLD_DB. */
+export async function levelSections(secs: LevelledSection[], total: number) {
+  await Promise.all(secs.map(async (s) => {
+    if (!s.parts.length) return;
+    const sp = sectionSpan(s, secs, total); const held = !sp.joins && sp.B - sp.A >= 0.2;
+    const m = await sectionLevels(s.file, s.parts, sp.len, held ? sp.A + 0.5 : undefined, held ? sp.B : undefined).catch(() => null);
+    if (!m || !Number.isFinite(m.all)) return;
+    s.gain = levelGain(m.all);
+    if (held && Number.isFinite(m.at)) s.hold = holdGain(m.at + 20 * Math.log10(s.gain));
+  }));
+  return secs;
+}
+
 /** Filter graph for a scored film. Inputs: the voice lines first (0..n-1), then each section's copies, then each effect.
  *  Sections loop their clip's sounding parts for their length, meet the next section with a short overlap so there is no
  *  dip, fade out into a deliberate silence, and duck under the voice; effects sit on top, not ducked. Output label [a]. */
@@ -65,7 +79,27 @@ export function sectionSpan(s: { from: number; to: number }, all: { from: number
   return { joins, after, len: Math.max(0.5, Math.min(total, end) - s.from), A: s.to - s.from, B: holdEnd - s.from };
 }
 
-export function scoreGraph(starts: number[], total: number, secs: { from: number; to: number; parts: [number, number][] }[], fx: { start: number; gain: number }[]) {
+/** The held beat lands at about this level (dBFS), whatever the clip is doing there. A fixed fraction of a clip that is
+ *  itself fading out ("tension builds and decays") left the beat at -51 dB: heard as a gap again. */
+export const HOLD_DB = -38; // about 15 dB under the music (-23): a near-silent bed, as trailer sound designers leave it
+/** levelDb: the section's own level under the beat, after its constant gain. */
+export const holdGain = (levelDb: number) => Math.max(0.05, Math.min(1, Math.pow(10, (HOLD_DB - levelDb) / 20)));
+
+/** Measure a section as it will play (its looped sounding parts): its overall level, and its level from A to B seconds
+ *  in (where a held beat sits), both in dBFS RMS. The mix then applies ONE constant gain per section: loudnorm's
+ *  single-pass (dynamic) mode lifts quiet passages toward loud ones, which flattened the score and undid every hold. */
+export async function sectionLevels(file: string, parts: [number, number][], len: number, A?: number, B?: number) {
+  const bg = bedGraph(0, parts, len, 'b');
+  const pcm = await ffmpeg([...Array.from({ length: bg.copies }, () => ['-i', file]).flat(), '-filter_complex', `${bg.graph};[b]aresample=16000,aformat=channel_layouts=mono[o]`, '-map', '[o]', '-f', 'f32le', '-']);
+  const x = new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4));
+  const rms = (a: number, b: number) => { let q = 0, n = 0; for (let i = Math.max(0, Math.floor(a * 16000)); i < Math.min(x.length, Math.floor(b * 16000)); i++) { q += x[i] * x[i]; n++; } return 20 * Math.log10(Math.sqrt(q / Math.max(1, n)) + 1e-9); };
+  return { all: rms(0, len), at: A != null && B != null ? rms(A, B) : NaN };
+}
+/** The constant gain that brings a section to the music level (about -23 dBFS RMS, roughly -20 LUFS for music). */
+export const MUSIC_DB = -23;
+export const levelGain = (allDb: number) => Math.max(0.1, Math.min(8, Math.pow(10, (MUSIC_DB - allDb) / 20)));
+
+export function scoreGraph(starts: number[], total: number, secs: { from: number; to: number; parts: [number, number][]; hold?: number; gain?: number }[], fx: { start: number; gain: number }[]) {
   const n = starts.length; const ms = (x: number) => Math.round(Math.max(0, x) * 1000);
   const R = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=N/SR/TB';
   const g: string[] = [];
@@ -79,18 +113,19 @@ export function scoreGraph(starts: number[], total: number, secs: { from: number
     const fin = s.from < 0.05 ? 0.6 : after ? 1.0 : 0.25;
     // into the next section: fade out across the crossfade; into a gap: fall to the held level, hold, then give way
     const out = joins ? `afade=t=out:st=${A.toFixed(3)}:d=${XF}:curve=qsin`
-      : `volume='if(lt(t,${A.toFixed(3)}),1,if(lt(t,${(A + 0.5).toFixed(3)}),1-${(1 - HOLD).toFixed(3)}*(t-${A.toFixed(3)})/0.5,if(lt(t,${B.toFixed(3)}),${HOLD},max(0,${HOLD}*(1-(t-${B.toFixed(3)})/0.3)))))':eval=frame`;
+      : (() => { const h = (s.hold ?? HOLD).toFixed(4); return `volume='if(lt(t,${A.toFixed(3)}),1,if(lt(t,${(A + 0.5).toFixed(3)}),1-(1-${h})*(t-${A.toFixed(3)})/0.5,if(lt(t,${B.toFixed(3)}),${h},max(0,${h}*(1-(t-${B.toFixed(3)})/0.3)))))':eval=frame`; })();
     // each section is levelled on its own BEFORE its fades and hold, so a bus normaliser cannot lift the held beat back up
     // (loudnorm hands on audio in multi-second blocks and volume is evaluated once per block, so re-block it first or the
     // whole block around the section's end keeps full volume and the hold never happens)
-    g.push(`${bg.graph};[s${i}r]${R},loudnorm=i=-20:tp=-5,${R},asetnsamples=n=1024:p=0,afade=t=in:d=${fin},${out},adelay=${ms(s.from)}|${ms(s.from)},asetpts=N/SR/TB[s${i}]`);
+    g.push(`${bg.graph};[s${i}r]${R},volume=${(s.gain ?? 1).toFixed(4)},asetnsamples=n=1024:p=0,afade=t=in:d=${fin},${out},adelay=${ms(s.from)}|${ms(s.from)},asetpts=N/SR/TB[s${i}]`);
     beds.push(`[s${i}]`);
   });
   const fxl: string[] = [];
   fx.forEach((e, i) => { const k = input++; g.push(`[${k}]${R},volume=${e.gain.toFixed(4)},adelay=${ms(e.start)}|${ms(e.start)},asetpts=N/SR/TB[f${i}]`); fxl.push(`[f${i}]`); });
   if (beds.length) {
     g.push(`${beds.join('')}amix=inputs=${beds.length}:normalize=0,apad=whole_dur=${total},atrim=0:${total},asetpts=N/SR/TB,${R}[mu]`);
-    g.push(`[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1,asetpts=N/SR/TB[duck]`);
+    // attack 50ms / release 1s: the music settles under the voice instead of jumping back up in every short gap
+    g.push(`[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=50:release=1000:makeup=1,asetpts=N/SR/TB[duck]`);
   } else g.push(`[key]anullsink`);
   const all = ['[vox]', ...(beds.length ? ['[duck]'] : []), ...fxl];
   g.push(`${all.join('')}amix=inputs=${all.length}:normalize=0:duration=first,asetpts=N/SR/TB,alimiter=limit=0.89,apad[a]`);
@@ -163,7 +198,7 @@ export function mixGraph(starts: number[], total: number, bg: { graph: string; c
 }
 
 /** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
-export const MIX_VERSION = 'm7';
+export const MIX_VERSION = 'm8';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {
@@ -194,14 +229,14 @@ async function scoreAudio(pid: string, score: Score) {
   const lines = (f.lines || []).filter((l: any) => l.file && fs.existsSync(projectPath(pid, l.file)));
   const sections = (score.sections || []).filter((s) => s.file && fs.existsSync(projectPath(pid, s.file)) && s.to > s.from && s.from < total);
   const effects = (score.effects || []).filter((e) => e.file && fs.existsSync(projectPath(pid, e.file)) && e.at >= 0 && e.at <= total);
-  const secs = await Promise.all(sections.map(async (s) => ({ from: s.from, to: Math.min(s.to, total), parts: await soundingParts(projectPath(pid, s.file)).catch(() => [] as [number, number][]) })));
+  const secs = await levelSections(await Promise.all(sections.map(async (s) => ({ from: s.from, to: Math.min(s.to, total), file: projectPath(pid, s.file), parts: await soundingParts(projectPath(pid, s.file)).catch(() => [] as [number, number][]) }))), total);
   // effects: placed by their start (or so they end on their moment), each scaled to its level by its own peak
   const fx = await Promise.all(effects.map(async (e) => {
     const pcm = await decodeAudio(projectPath(pid, e.file), 16000); let peak = 0; for (const v of pcm) peak = Math.max(peak, Math.abs(v));
     const dur = pcm.length / 16000; const target = Math.pow(10, LEVEL[e.level || 'medium'] / 20);
     return { start: e.lands ? e.at - dur : e.at, gain: peak > 1e-4 ? target / peak : 0 };
   }));
-  const key = crypto.createHash('sha1').update(JSON.stringify([lines.map((l: any) => [l.file, l.start]), total, sections.map((s) => [s.file, s.from, s.to]), effects.map((e) => [e.file, e.at, e.lands, e.level]), secs.map((s) => s.parts), MIX_VERSION])).digest('hex').slice(0, 12);
+  const key = crypto.createHash('sha1').update(JSON.stringify([lines.map((l: any) => [l.file, l.start]), total, sections.map((s) => [s.file, s.from, s.to]), effects.map((e) => [e.file, e.at, e.lands, e.level]), secs.map((s) => [s.parts, s.hold, s.gain]), MIX_VERSION])).digest('hex').slice(0, 12);
   const rel = `film/mix-${key}.m4a`;
   if (!fs.existsSync(projectPath(pid, rel))) {
     fs.mkdirSync(projectPath(pid, 'film'), { recursive: true });

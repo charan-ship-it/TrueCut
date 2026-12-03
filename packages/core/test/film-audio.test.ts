@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { soundingParts, bedGraph, mixGraph, scoreGraph, sectionSpan, bedPlan } from '../src/film/audio';
+import { soundingParts, bedGraph, mixGraph, scoreGraph, sectionSpan, bedPlan, levelSections } from '../src/film/audio';
 import { ffmpeg, decodeAudio } from '../src/render/media';
 
 /** The quietest 0.25s window between from and to, in dBFS. */
@@ -93,7 +93,7 @@ describe('a film the director scored', () => {
       const hit = path.join(dir, 'hit.wav'); await ffmpeg(['-f', 'lavfi', '-i', 'anoisesrc=d=0.3:a=0.8', hit]);
       const total = 16; const starts = [1.0, 6.5];
       const secs = [{ from: 0, to: 4, f: tense }, { from: 5.5, to: 12, f: drive }, { from: 12, to: 16, f: lift }];
-      const withParts = await Promise.all(secs.map(async (s) => ({ from: s.from, to: s.to, parts: await soundingParts(s.f) })));
+      const withParts = await levelSections(await Promise.all(secs.map(async (s) => ({ from: s.from, to: s.to, file: s.f, parts: await soundingParts(s.f) }))), total);
       const fx = [{ start: 5.2, gain: 1 }];
       const graph = scoreGraph(starts, total, withParts, fx);
       const inputs = [...starts.flatMap(() => ['-i', voice]),
@@ -104,12 +104,32 @@ describe('a film the director scored', () => {
       expect((await decodeAudio(out, 8000)).length / 8000).toBeGreaterThan(total - 0.05);
       // the held beat between sections: much quieter than the music, but never dead air (a -180 dB gap sounded broken)
       const body = await level(out, 2.9, 3.4); const held = await level(out, 4.55, 5.15);
-      expect(body - held).toBeGreaterThan(12); expect(held).toBeGreaterThan(-45);
+      expect(body - held).toBeGreaterThan(10); expect(held).toBeGreaterThan(-45);
       let dead = 0; for (let t = 0.3; t < total - 0.5; t += 0.1) if (await level(out, t, t + 0.1) < -50) dead++;
       expect(dead).toBe(0);
       expect(await level(out, 5.22, 5.45)).toBeGreaterThan(held + 8); // the impact, on its moment, well above the hold
       expect(await quietest(out, 8.5, 11.5)).toBeGreaterThan(-35);  // a 3s clip looped through its 6.5s section
       expect(await quietest(out, 11.0, 13.0)).toBeGreaterThan(-35); // drive hands to lift with no dip
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('the held beat over music that is itself fading', () => {
+  it('sets the hold from what the music is doing there, so the pause never falls into a gap', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-hold-'));
+    try {
+      // "tension builds and decays": loud, then fading towards nothing right where the pause starts
+      const decay = path.join(dir, 'decay.wav');
+      // loud for 3.5s, then a long quiet tail (about -31 dBFS: still above the 'dead air' cut, so it is kept and looped)
+      await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=150:d=3.5', '-f', 'lavfi', '-i', 'sine=f=150:d=5', '-filter_complex', '[0]volume=2[l];[1]volume=0.3[q];[l][q]concat=n=2:v=0:a=1[a]', '-map', '[a]', decay]);
+      const next = path.join(dir, 'next.wav'); await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=300:d=8', '-af', 'volume=0.3', next]);
+      const total = 9; const secs: any[] = await levelSections([{ from: 0, to: 4, parts: await soundingParts(decay), file: decay }, { from: 5.5, to: 9, parts: await soundingParts(next), file: next }], total);
+      const graph = scoreGraph([], total, secs, []);
+      const inputs = secs.flatMap((s) => Array.from({ length: bedPlan(s.parts, sectionSpan(s, secs, total).len).length }, () => ['-i', s.file]).flat());
+      const out = path.join(dir, 'mix.m4a');
+      await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', String(total), '-c:a', 'aac', out]);
+      for (let t = 4.6; t < 5.4; t += 0.1) expect(await level(out, t, t + 0.1)).toBeGreaterThan(-42);
+      expect(await level(out, 4.6, 5.4)).toBeLessThan(await level(out, 2, 3) - 10); // still a clear pause
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

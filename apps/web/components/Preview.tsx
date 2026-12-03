@@ -10,7 +10,7 @@ export default function Preview({ p, lay, bindSeek }: { p: Project; lay: any; bi
   const ref = useRef<HTMLIFrameElement>(null);
   const [fmt, setFmt] = useState<string>(p.intake.formats[0] || '4x5');
   const [ready, setReady] = useState(false);
-  const [t, setT] = useState(1.6);
+  const [t, setT] = useState(0); // the preview opens on the first frame (it used to open at 1.6s, which read as "the film starts at 00:01.60")
   const [playing, setPlaying] = useState(false);
   const compRef = useRef<{ key: string; comp: any } | null>(null);
   const comp = useMemo(() => { const c = toComposition(p); const key = JSON.stringify(c); if (compRef.current?.key === key) return compRef.current.comp; compRef.current = { key, comp: c }; return c; }, [p]);

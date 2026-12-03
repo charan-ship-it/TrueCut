@@ -16,7 +16,7 @@ export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, o
   const [fmt, setFmt] = useState<string>(p.kind === 'talk' && p.intake.formats.includes('9x16') ? '9x16' : p.intake.formats[0] || '4x5');
   // a film is made in one frame format (Claude sets it from what the person asked): the monitor follows it when it changes
   useEffect(() => { const f = p.film?.format; if (f && DIMS[f]) { want.current = false; setFmt(f); setPlaying(false); } }, [p.film?.format]); // eslint-disable-line
-  const [t, setT] = useState(1.6);
+  const [t, setT] = useState(0); // the preview opens on the first frame (it used to open at 1.6s, which read as "the film starts at 00:01.60")
   const [playing, setPlaying] = useState(false);
   const c = useMemo(() => (style ? { ...comp, style } : comp), [comp, style]);
   const lay = useMemo(() => (style ? layoutOf(c) : lay0), [c, style, lay0]);

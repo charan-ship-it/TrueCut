@@ -148,7 +148,7 @@ export async function speechEnd(file: string, lastWordStart: number) {
       // a run-on is cut off: the file ends while still loud. A real final consonant (the "t" of "checked", after its
       // silent closure) fades back down, so it is kept.
       const endsLoud = db.length >= 2 && Math.max(db[db.length - 1], db[db.length - 2]) > -35;
-      if (r < db.length && tail < 0.45 && endsLoud) return { keep: Math.min(dur, k * 0.02 + 0.03), dur };
+      if (r < db.length && tail < 0.7 && endsLoud) return { keep: Math.min(dur, k * 0.02 + 0.03), dur };
       return { keep: dur, dur };
     }
   }
@@ -237,7 +237,7 @@ export function mixGraph(starts: number[], total: number, bg: { graph: string; c
 }
 
 /** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
-export const MIX_VERSION = 'm9';
+export const MIX_VERSION = 'm10';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {

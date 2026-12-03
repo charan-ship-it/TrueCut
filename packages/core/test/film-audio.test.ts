@@ -142,6 +142,10 @@ describe('a voice line that runs on into the next one', () => {
       const runon = path.join(dir, 'runon.wav');
       await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=220:d=1.0', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=0.1', '-f', 'lavfi', '-i', 'sine=f=260:d=0.15', '-filter_complex', '[0]volume=3[a];[2]volume=3[c];[a][1][c]concat=n=3:v=0:a=1[o]', '-map', '[o]', runon]);
       const r = await speechEnd(runon, 0.4);
+      // a longer run-on (0.55s of the next line, measured on 'No claim without a transcript line.') is cut too
+      const long = path.join(dir, 'long.wav');
+      await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=220:d=1.0', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=0.1', '-f', 'lavfi', '-i', 'sine=f=260:d=0.55', '-filter_complex', '[0]volume=3[a];[2]volume=3[c];[a][1][c]concat=n=3:v=0:a=1[o]', '-map', '[o]', long]);
+      expect((await speechEnd(long, 0.4)).keep).toBeLessThan(1.06);
       expect(r.keep).toBeGreaterThan(1.0); expect(r.keep).toBeLessThan(1.06); expect(r.dur).toBeGreaterThan(1.2);
       // "checked": a closure, then the "t" release that fades away before the file ends
       const word = path.join(dir, 'checked.wav');

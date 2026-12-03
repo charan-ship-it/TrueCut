@@ -63,6 +63,7 @@ HOW YOU MAKE A FILM (in this order)
 
 CRAFT (what separates a film from slides)
 - Each scene is ONE picture that SHOWS its line with the sound off, drawn from this company's world: a share of people as a grid of 100 with the right number lit, a rollout as a map or globe filling up, a before/after as two states of the same object. Not a list of cards, not boxes and arrows.
+- A look the person names (stick figures, 3D, 8-bit, kinetic text, a map, a chart) or the brief calls for: turn on the matching style skill with the skills tool and follow it.
 - Tell the story with animated figures when it has people or things in it: simple characters and objects drawn in the composition (SVG or canvas), e.g. an owner at a desk, a phone ringing after hours, a caller hanging up and dialling the next name, a calendar filling, a hand tapping approve. One consistent flat style for the whole film in the brand's colours; give them small life (a blink, a bob, a head turn, a gesture that lands on the word). Show a real person or named worker with their real photo or portrait asset when you have it; never draw a logo or a real person's face.
 - Fill the frame. The key picture or number takes most of the frame and sits on the optical centre: headlines about 90-130px, hero numbers 160px or more, light display weights. Never small text parked in a corner with empty space around it.
 - Something new happens at least every 2-3 seconds; no scene holds still longer than about 6 seconds.
@@ -81,6 +82,7 @@ THE COMPOSITION (write_film)
 - Fonts: only the families you list in "fonts" (the brand's own fonts or the list given), by name in CSS font-family. Set the film in the brand's own fonts when they are loaded.
 - Draw captions for the spoken lines (people watch muted; with no voiceover there are no captions, the words on screen ARE the film): words appear as they are said, low in the frame, never over the key content, about 40px at 1080 wide, high contrast. Leave them out where a big headline already says the same words.
 - Everything inside the frame with at least 60px margins; text at least 30px.
+- 3D (only when a 3D scene or 3D characters truly serve the idea): list "three" in libs and window.THREE (three.js r149) is there. Make one WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }) on a canvas you create at W x H, build the scene once, and in seek(t) set every position, rotation and camera from t, then call renderer.render(scene, camera). Never an animation loop or clock. Flat, bright materials (MeshToonMaterial / MeshStandardMaterial with simple lights) suit cartoon explainers; keep it to a few hundred meshes.
 - Canvas, SVG and DOM are all fine. Keep it under about 60 KB. Hide a scene's elements completely when it is not on screen, and clear the previous scene's text BEFORE the next scene's wipe passes over it.
 - Declare every word and number that appears on screen in "text" (the fact check reads it).
 
@@ -112,6 +114,7 @@ const TOOLS: any[] = [
   { name: 'write_film', description: 'Write (or rewrite) the whole film composition. See THE COMPOSITION.', eager_input_streaming: true, input_schema: { type: 'object', required: ['html', 'fonts', 'scenes', 'text'], properties: {
     html: { type: 'string', description: 'the document body: <style>, markup, <script> defining window.seek(t)' },
     fonts: { type: 'array', items: { type: 'string' }, description: 'font families used, from the list given' },
+    libs: { type: 'array', items: { type: 'string', enum: ['three'] }, description: 'libraries the composition uses: "three" for 3D (window.THREE). Leave out when not needed' },
     scenes: { type: 'array', items: { type: 'object', required: ['name', 'start', 'end'], properties: { name: { type: 'string', description: 'two or three words, e.g. "The 21%"' }, start: { type: 'number' }, end: { type: 'number' } } }, description: 'the film\'s scenes in film seconds (for the editor\'s timeline)' },
     text: { type: 'array', items: { type: 'string' }, description: 'every word and number that appears on screen' } } } },
   { name: 'edit_film', description: 'Change part of the film: replace an exact, unique piece of the current composition with new code. Several edits at once are applied in order.', eager_input_streaming: true, input_schema: { type: 'object', required: ['edits'], properties: {
@@ -250,7 +253,7 @@ async function context(p: Project, voices: any[], said: string) {
   parts.push(`VOICES: ${voices.slice(0, 30).map((v: any) => `${v.id} ${v.name} (${Object.values(v.labels || {}).join(', ')})`).join('; ') || '(default)'}\nCurrent voice: ${cast}${i.voiceNote ? ` · they asked for: ${i.voiceNote}` : ''}`);
   const sk = await projectSkills(p.id).catch(() => ({ on: [] as any[], available: [] as any[] }));
   const have = new Set([...sk.on, ...sk.available].map((x: any) => x.name));
-  const builtins = BUILTIN_SKILLS.filter((b) => b.group === 'ads' && !have.has(b.name));
+  const builtins = BUILTIN_SKILLS.filter((b) => (b.group === 'ads' || b.group === 'style') && !have.has(b.name));
   parts.push(`TEAM SKILLS\nOn for this video: ${sk.on.map((x: any) => x.name).join(', ') || 'none'}\nAvailable: ${[...sk.available.map((x: any) => `${x.name} (${String(x.description || '').slice(0, 110)})`), ...builtins.map((b) => `${b.name} (${b.description.slice(0, 110)})`)].join('; ') || 'none'}${sk.on.length ? await skillBlock(p.id, 'storyboard', p).catch(() => '') : ''}`);
   if (run0Read(f).length) parts.push(`PAGES YOU ALREADY READ: ${run0Read(f).join(', ')}`);
   const src = corpus(p);
@@ -378,7 +381,7 @@ async function runTool(run: Run, name: string, a: any): Promise<{ content: any[]
     const logo = p.visuals.find((v) => v.use && v.kind === 'logo' && v.id === p.intake.logoVisual) || p.visuals.find((v) => v.use && v.kind === 'logo');
     const assets: Record<string, string> = Object.fromEntries(p.visuals.filter((v) => v.use).map((v) => [v.id, v.id]));
     if (logo) assets.logo = logo.id;
-    await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), html, fonts, assets, format: filmFormat(pp), scenes: a.scenes || pp.film?.scenes || [], text: a.text || pp.film?.text || [], version: (pp.film?.version || 0) + 1 }; pp.audioHash = undefined; });
+    await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), html, fonts, assets, ...(a.libs ? { libs: (a.libs as string[]).filter((x) => x === 'three') } : {}), format: filmFormat(pp), scenes: a.scenes || pp.film?.scenes || [], text: a.text || pp.film?.text || [], version: (pp.film?.version || 0) + 1 }; pp.audioHash = undefined; });
     run.log(name === 'write_film' ? 'Writing the film' : 'Revising the film'); note(run, name, `${Math.round(html.length / 1000)} KB${a.scenes ? ` · ${a.scenes.map((s: any) => s.name).join(' / ')}` : ''}`);
     return text(`Saved (${Math.round(html.length / 1000)} KB). Now look at it.`);
   }

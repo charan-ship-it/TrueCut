@@ -7,12 +7,13 @@
 // Formats that need real footage (AI actors, product-in-hand b-roll) are written for what TrueCut renders
 // today: motion graphics over the product's real screens, or the founder's own recording.
 
-export type BuiltinSkill = { id: string; group: 'ads' | 'founder' | 'platform'; name: string; description: string; stages: string[]; body: string };
+export type BuiltinSkill = { id: string; group: 'ads' | 'founder' | 'platform' | 'style'; name: string; description: string; stages: string[]; body: string };
 
 export const BUILTIN_GROUPS: Record<BuiltinSkill['group'], string> = {
   ads: 'Ad formats',
   founder: 'Founder talks',
   platform: 'Platforms',
+  style: 'Animation styles',
 };
 
 const ADS = ['angles', 'storyboard'];
@@ -332,6 +333,90 @@ Arc: **what we did → what went wrong → what it cost (only if they say) → w
 - Big, bold captions (outline, pill or highlight); keep text away from the right edge and the bottom, where the app's buttons sit.
 - The Native direction is the default look unless the brief asks for another.
 - Soft call to action at the end ("Link in bio", "Try it free"), per the brief.`,
+  },
+  // ───────── animation styles (how a film looks and moves; written for the film director's one-composition films) ─────────
+  {
+    id: 'stick-figure-explainer', group: 'style', name: 'stick-figure-explainer', stages: ['storyboard', 'chat'],
+    description: 'Use for a playful explainer or story told by simple cartoon people: a problem a person has, what goes wrong, what changes. Works with or without a voice.',
+    body: `# Stick-figure explainer
+
+A bright, simple cartoon world where stick people act the story out.
+
+- People: round heads 2-3x the usual size, big readable faces (eyes, brows, mouth carry the emotion), thin limbs drawn as strokes. One line weight for everything.
+- World: flat background colours from the brand, a few props drawn the same way (phone, desk, calendar, money). No gradients, no realism.
+- Acting: every beat has one clear action (picks up, slumps, points, cheers). Squash a little on landings, overshoot gestures, blink now and then. Motion lands on the word.
+- Cuts: fast whip pans or a quick slide between beats (0.2-0.3s with motion blur lines), never slow dissolves.
+- Words: 1-2 word captions or labels at a time, big, punchy, on the action ("RINGS OUT." / "BOOKED.").
+- The product appears as a character or a helpful object in the same style, with its real logo asset only on the end card.`,
+  },
+  {
+    id: 'cartoon-3d-explainer', group: 'style', name: 'cartoon-3d-explainer', stages: ['storyboard', 'chat'],
+    description: 'Use when the brief asks for 3D, depth or a premium cartoon look: a small 3D world with toy-like people and props, a moving camera. Uses three.js (libs: three).',
+    body: `# 3D cartoon explainer
+
+A small toy-like 3D world built with three.js (list "three" in libs).
+
+- Shapes: rounded boxes, capsules and spheres. People are capsule bodies with sphere heads and simple faces (two eyes, a mouth); props are 2-4 primitives each.
+- Look: flat toon or soft standard materials in the brand palette, one key light + soft fill, a coloured ground plane, gentle fog for depth. No textures.
+- Camera: every beat has a deliberate camera move computed from t (dolly in on the key moment, orbit to reveal, a quick push on the punch line). Ease every move.
+- Life: idle bob on people (sin of t), objects pop in with a scale overshoot, a hit gets a short camera shake.
+- Text: headlines and labels in DOM or SVG over the canvas, in the brand fonts, never 3D text.
+- Keep it light: a few hundred meshes, built once; seek(t) only sets transforms and renders.`,
+  },
+  {
+    id: 'pixel-8bit', group: 'style', name: 'pixel-8bit', stages: ['storyboard', 'chat'],
+    description: 'Use when the brief asks for retro, 8-bit, pixel art or game-like: chunky pixels, a limited palette, game HUD moments (score, level up, game over).',
+    body: `# 8-bit pixel
+
+A retro game look.
+
+- Draw on a small canvas (e.g. 160x200 for 4:5, 108x192 for 9:16) and scale it up with imageSmoothingEnabled = false, so every pixel is a crisp block.
+- Palette: 4-8 colours, the brand's main colour included. No anti-aliasing, no gradients.
+- Sprites: people and objects as small pixel sprites (8-16 px), 2-frame walk or bounce cycles chosen from t.
+- Motion moves in whole pixels; cuts are instant or a pixel wipe / dither fade.
+- Game language for the story: a score counter, "LEVEL UP", hearts lost, a boss to beat, "GAME OVER" for the problem and "PLAYER 2 JOINED" for the product.
+- Text in a pixel-style mono (JetBrains Mono at a large size reads fine); numbers tick like a score.`,
+  },
+  {
+    id: 'kinetic-text-post', group: 'style', name: 'kinetic-text-post', stages: ['storyboard', 'chat'],
+    description: 'Use for a feed post made from words (a LinkedIn post, a quote, a hot take), usually with no voiceover: bold type that moves on the beat and lands each line.',
+    body: `# Kinetic text post
+
+The words are the film (no voiceover: set_beats).
+
+- One thought on screen at a time, huge: headlines 110-160px, the key word or number bigger still or in the brand colour.
+- Each beat enters with intent (slam in with a slight overshoot, slide with a mask, letters stagger in) and leaves before the next; never two beats fighting.
+- Punch lines get a hold and a hit (a flash, a scale pop, an impact sound) and the frame goes quiet around them.
+- Turns of the argument get a visual turn: the background colour flips, the layout mirrors, a line strikes through the old idea.
+- A simple figure or icon can carry a beat (a phone ringing, a calendar), drawn in one flat style.
+- Open on the hook in frame 1; end on the call to action held for 2-3s.`,
+  },
+  {
+    id: 'map-route', group: 'style', name: 'map-route', stages: ['storyboard', 'chat'],
+    description: 'Use when the story moves through places: offices, a rollout across regions, a journey from A to B, customers spreading across a country.',
+    body: `# Map route
+
+The story as a journey across a map.
+
+- Draw a stylised map in SVG (simplified coastlines or a city grid, flat land and water colours from the brand). Accuracy of shape matters less than clarity; label places only with names from the sources.
+- A route draws itself (stroke-dashoffset from t) with a moving marker at its head; the camera (an SVG viewBox from t) follows the marker and eases into each stop.
+- Each stop pops a pin and a short label or number on the word it is spoken.
+- Spread: many points light up in order with a little pulse, then the camera pulls out to show the whole picture.
+- Never invent places or counts: only what the sources name.`,
+  },
+  {
+    id: 'animated-chart', group: 'style', name: 'animated-chart', stages: ['storyboard', 'chat'],
+    description: 'Use when a real number or trend is the proof: a line that climbs, bars that race, a share that fills.',
+    body: `# Animated chart
+
+One chart, made to be watched, never a slide.
+
+- Only real figures from the sources; label the source small on the frame.
+- A line draws itself from left to right (path length from t), with a dot riding its head and the value ticking beside it; the key point gets a pulse and a callout on the word.
+- Bars grow from zero with a slight overshoot, in order; the winning bar takes the brand colour, the rest stay neutral.
+- A share fills a ring or a grid of 100 to the right number.
+- Remove everything a viewer does not need: no gridlines, few or no axis labels, one big number.
+- Numbers count up with easing and land exactly on the real value.`,
   },
 ];
 

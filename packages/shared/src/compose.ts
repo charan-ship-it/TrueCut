@@ -7,7 +7,7 @@ import { filmLayout } from '@truecut/engine/film.js';
 export function toComposition(p: Project) {
   const i = p.intake;
   if (p.kind === 'talk' && p.talk?.beats?.length) return talkComposition(p);
-  if (p.film?.html) return { mode: 'film', title: p.name, film: { html: p.film.html, total: p.film.total, format: p.film.format, fonts: p.film.fonts, brandFonts: p.film.brandFonts, scenes: p.film.scenes, lines: p.film.lines, assets: Object.fromEntries(Object.entries(p.film.assets || {}).map(([n, id]) => [n, p.visuals.find((v) => v.id === id)?.file]).filter(([, f]) => f)) } };
+  if (p.film?.html) return { mode: 'film', title: p.name, film: { html: p.film.html, total: p.film.total, format: p.film.format, fonts: p.film.fonts, brandFonts: p.film.brandFonts, libs: p.film.libs, scenes: p.film.scenes, lines: p.film.lines, assets: Object.fromEntries(Object.entries(p.film.assets || {}).map(([n, id]) => [n, p.visuals.find((v) => v.id === id)?.file]).filter(([, f]) => f)) } };
   const assets: Record<string, { url: string }> = {};
   for (const v of p.visuals) assets[v.id] = { url: v.file };
   return {

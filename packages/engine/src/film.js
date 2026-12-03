@@ -10,6 +10,8 @@ import { programDoc } from './program.js';
 import { FONTS } from './styles.js';
 
 export const FILM_MAX = 200000;
+/** Libraries a film can ask for by name: three.js r149 (MIT, see lib/three-LICENSE.txt) exposes window.THREE. */
+export const LIBS = { three: 'three-r149.min.js' };
 const DIMS = { '4x5': [1080, 1350], '9x16': [1080, 1920], '1x1': [1080, 1080] };
 
 /** The timeline the app shows under the preview: the film's own named scenes. */
@@ -60,7 +62,10 @@ export function mount(wrap, comp, opts) {
     const P = { W, H, CC: H / 2, dur: Number(f.total) || 0, seed: 7, words, lines: f.lines || [], scenes: f.scenes || [], assets, ids: {}, safe: { top: 60, bottom: H - 60, left: 60, right: W - 60 },
       fonts: Object.entries(fontData).flatMap(([fam, faces]) => faces.map((x) => `${String(x.weight).split(' ')[0]} 20px "${fam}"`)) };
     const theme = { accent: '#0C62FB', accent2: '#0C62FB', ink: '#111', muted: '#666', bg: '#fff', bg2: '#f4f4f4', card: '#fff', line: '#ddd', accentInk: '#fff', fonts: { body: (f.fonts || [])[0] || 'Inter', display: (f.fonts || [])[0] || 'Inter', mono: 'JetBrains Mono' } };
-    fr.srcdoc = programDoc(f.html || '', P, theme, fontData, FILM_MAX);
+    // libraries a film asked for (pinned, shipped with the player, inlined: the sandbox never loads anything itself)
+    let libs = '';
+    for (const name of f.libs || []) { const file = LIBS[name]; if (!file) continue; try { const r = await fetch(new URL(`./lib/${file}`, import.meta.url)); if (r.ok) libs += (await r.text()) + '\n'; } catch { /* without it the film reports its own error */ } }
+    fr.srcdoc = programDoc(f.html || '', P, theme, fontData, FILM_MAX, libs);
     await gate.p;
   })();
   return {

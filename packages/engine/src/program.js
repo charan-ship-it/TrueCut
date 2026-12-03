@@ -107,7 +107,8 @@ function harness(P) {
 const fontFaces = (fontData) => Object.entries(fontData || {}).map(([fam, faces]) => faces.map((f) => `@font-face{font-family:'${fam}';src:url(${f.data}) format('woff2');font-weight:${f.weight};font-style:${f.style || 'normal'};font-display:block}`).join('')).join('\n');
 
 /** The full document for one program scene. `P` is the numbers the harness exposes; `fontData` is {family: [{data, weight, style}]} already inlined. */
-export function programDoc(html, P, theme, fontData, max) {
+/** `libs`: library code the composition asked for (e.g. three.js), inlined so the sandbox stays offline. */
+export function programDoc(html, P, theme, fontData, max, libs = '') {
   const v = (k, x) => `--${k}:${x};`;
   const vars = v('a', theme.accent) + v('a2', theme.accent2) + v('cr', theme.ink) + v('ink', theme.ink) + v('mu', theme.muted) + v('bg', theme.bg) + v('bg2', theme.bg2) + v('card', theme.card) + v('ln', theme.line) + v('ai', theme.accentInk) +
     v('fb', `'${theme.fonts.body}',sans-serif`) + v('fd', `'${theme.fonts.display}',serif`) + v('fm', `'${theme.fonts.mono}',monospace`);
@@ -121,7 +122,7 @@ body{${vars}color:var(--cr);font-family:var(--fb);-webkit-font-smoothing:antiali
 body>svg{position:absolute;left:0;top:0}
 body>svg:not([width]){width:100%}body>svg:not([height]){height:100%}
 svg{flex:none}</style>
-<script>(${harness.toString()})(${data})</script></head><body>${body}</body></html>`;
+${libs ? `<script>${libs}</script>` : ''}<script>(${harness.toString()})(${data})</script></head><body>${body}</body></html>`;
 }
 
 /** Font families (and the weights Nick may use) a program can draw with: the project's display, body and mono fonts. */

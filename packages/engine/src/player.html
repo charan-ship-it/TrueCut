@@ -3,6 +3,7 @@
 <title>TrueCut player</title>
 <style>html,body{margin:0;background:#000;overflow:hidden;height:100%}#wrap{position:absolute;left:0;top:0;transform-origin:0 0}#err{position:fixed;inset:0;color:#f88;font:14px monospace;padding:20px;display:none;white-space:pre-wrap}</style>
 </head><body><div id="wrap"></div><div id="err"></div>
+<!-- The web app's copy of this player imports its modules with ?v=<hash of the engine sources> (tools/sync-engine.mjs), so a deploy that changes the player reaches browsers that cached the old one. -->
 <script type="module">
 import { mount as mountAd } from './runtime.js';
 import { mount as mountTalk } from './talk.js';

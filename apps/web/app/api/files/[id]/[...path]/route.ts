@@ -1,6 +1,8 @@
 // Serves a project's files to the browser. Local storage: straight from disk, with Range support.
 // Bucket storage: images, audio and video redirect to a short-lived signed link (bucket egress is free
-// and seeking works natively); text and JSON are proxied so the page can read them without CORS.
+// and seeking works natively); text and JSON are proxied so the page can read them without CORS. `?proxy=1` streams
+// any file through here: the player reads pictures into the sandboxed film as data, and a redirect to the bucket's own
+// domain is refused by the browser (CORS), which left a film's real screenshots as empty boxes in the preview.
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -14,13 +16,13 @@ export async function GET(req: Request, { params }: { params: { id: string; path
   let f: string;
   try { f = projectPath(params.id, rel); } catch { return new Response('Bad path', { status: 400 }); }
   const type = mimeOf(f);
-  const dl = new URL(req.url).searchParams.has('download');
+  const q = new URL(req.url).searchParams; const dl = q.has('download'); const proxy = q.has('proxy');
   const headers: Record<string, string> = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'no-cache' };
   if (dl) headers['content-disposition'] = `attachment; filename="${path.basename(f).replace(/["\\\r\n]/g, '_')}"`;
   const range = req.headers.get('range') || undefined;
 
   if (storageDriver() === 's3') {
-    if (isMediaFile(f) || dl) {
+    if ((isMediaFile(f) || dl) && !proxy) {
       const url = await signedUrl(params.id, rel, { seconds: 3600, download: dl ? path.basename(f) : undefined, type });
       return new Response(null, { status: 302, headers: { location: url, 'cache-control': 'private, max-age=600' } });
     }

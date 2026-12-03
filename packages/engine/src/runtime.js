@@ -857,7 +857,7 @@ export const SCENES = {
     };
     window.addEventListener('message', onMsg);
     const ready = {}; ready.p = new Promise((res) => { ready.res = res; setTimeout(res, 8000); });
-    const toData = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(String(r.status)); const b = await r.blob(); if (b.size > 8e6) throw new Error('too large'); return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); }); };
+    const toData = async (url) => { const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'proxy=1'); /* through the app, never a cross-origin redirect (CORS) */ if (!r.ok) throw new Error(String(r.status)); const b = await r.blob(); if (b.size > 8e6) throw new Error('too large'); return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); }); };
     // when each word is spoken, in the same scene-local seconds seek() receives (the voice starts a beat after the cut)
     const sc = info.scene; const lead = sc.voStart - sc.start + info.off;
     const said = String((sc.vo && sc.vo.text) || '').split(/\s+/).filter(Boolean); const al = (sc.vo && sc.vo.words) || [];

@@ -40,7 +40,7 @@ export function mount(wrap, comp, opts) {
   };
   window.addEventListener('message', onMsg);
   const gate = {}; gate.p = new Promise((res) => { gate.res = res; setTimeout(res, 15000); });
-  const toData = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(String(r.status)); const b = await r.blob(); if (b.size > 12e6) throw new Error('too large'); return new Promise((res, rej) => { const x = new FileReader(); x.onload = () => res(x.result); x.onerror = rej; x.readAsDataURL(b); }); };
+  const toData = async (url) => { const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'proxy=1'); /* through the app, never a cross-origin redirect (CORS) */ if (!r.ok) throw new Error(String(r.status)); const b = await r.blob(); if (b.size > 12e6) throw new Error('too large'); return new Promise((res, rej) => { const x = new FileReader(); x.onload = () => res(x.result); x.onerror = rej; x.readAsDataURL(b); }); };
   const assetUrl = (file) => (opts.assetBase || '') + file;
   const words = (f.lines || []).flatMap((l) => l.words || []);
   const ready = (async () => {

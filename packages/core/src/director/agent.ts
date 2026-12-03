@@ -534,7 +534,7 @@ function directorMode(p: Project, found: Attachment[] = []) {
 }
 
 /** Read what they gave (links, files, folders) as evidence for Claude. Nothing is decided here. */
-async function gather(pid: string, items: Attachment[], pr: Prog) {
+async function gather(pid: string, items: Attachment[], pr: Prog, jobId?: string) {
   const before = await getProject(pid);
   const seenVis = new Set(before.visuals.map((v) => v.id));
   for (const it of items) {
@@ -557,12 +557,19 @@ async function gather(pid: string, items: Attachment[], pr: Prog) {
     for (const v of pp.visuals) if (!seenVis.has(v.id) && v.sourceId && uploads.has(v.sourceId)) { v.origin = `upload: ${pp.sources.find((x) => x.id === v.sourceId)?.label || v.origin}`; v.use = true; }
     if (!pp.intake.logoVisual) { const lg = pp.visuals.find((v) => v.kind === 'logo' && v.use); if (lg) pp.intake.logoVisual = lg.id; }
   });
+  // keep the site's logo and screens in the team Library for the next video, as the storyboard path does (a screen the
+  // Library already has from that page is recognised and not saved again)
+  const ws = items.some((x) => x.kind === 'url') ? (await projectMeta(pid))?.workspaceId : null;
+  if (ws) {
+    const n = await saveSourceVisuals(pid, ws, jobId ? (await getJob(jobId).catch(() => null))?.createdBy || null : null).catch((e) => { console.error('[library] save', e?.message); return 0; });
+    if (n) await pr.step(`Saved ${n} image${n > 1 ? 's' : ''} from the site to the team Library for next time`);
+  }
 }
 
 /** One turn of the conversation, run by Claude. Its question, answer or film is what the person sees. */
 async function directorChat(pid: string, text: string, found: Attachment[], jobId: string) {
   const pr = await progress(pid, jobId, 'Working on it');
-  if (found.length) await gather(pid, found, pr);
+  if (found.length) await gather(pid, found, pr, jobId);
   await pr.step('Thinking about what you said');
   // what Claude does (reading, recording, writing, reviewing) is a step; what it thinks is the step's detail
   const log: Log = (m) => { if (!/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding )/.test(m)) void pr.say(m); if (/^(Reading |Recording |Writing the film|Revising the film|Looking at |Reviewing |Making the music|Mixing |Searching |Adding |Using skills)/.test(m)) void pr.step(m); else void pr.detail(m); };

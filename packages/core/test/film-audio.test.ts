@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { soundingParts, bedGraph, mixGraph, scoreGraph, sectionSpan, bedPlan, levelSections } from '../src/film/audio';
+import { soundingParts, bedGraph, mixGraph, scoreGraph, sectionSpan, bedPlan, levelSections, speechEnd } from '../src/film/audio';
 import { ffmpeg, decodeAudio } from '../src/render/media';
 
 /** The quietest 0.25s window between from and to, in dBFS. */
@@ -130,6 +130,41 @@ describe('the held beat over music that is itself fading', () => {
       await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', String(total), '-c:a', 'aac', out]);
       for (let t = 4.6; t < 5.4; t += 0.1) expect(await level(out, t, t + 0.1)).toBeGreaterThan(-42);
       expect(await level(out, 4.6, 5.4)).toBeLessThan(await level(out, 2, 3) - 10); // still a clear pause
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('a voice line that runs on into the next one', () => {
+  it('is cut where its own speech ends; a real final consonant after a closure is kept', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-vo-'));
+    try {
+      // "call." then 0.1s of silence, then the start of "Nobody" chopped off at the end of the file (still loud)
+      const runon = path.join(dir, 'runon.wav');
+      await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=220:d=1.0', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=0.1', '-f', 'lavfi', '-i', 'sine=f=260:d=0.15', '-filter_complex', '[0]volume=3[a];[2]volume=3[c];[a][1][c]concat=n=3:v=0:a=1[o]', '-map', '[o]', runon]);
+      const r = await speechEnd(runon, 0.4);
+      expect(r.keep).toBeGreaterThan(1.0); expect(r.keep).toBeLessThan(1.06); expect(r.dur).toBeGreaterThan(1.2);
+      // "checked": a closure, then the "t" release that fades away before the file ends
+      const word = path.join(dir, 'checked.wav');
+      await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=220:d=0.6', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=0.08', '-f', 'lavfi', '-i', 'anoisesrc=d=0.12:a=0.3', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=0.2',
+        '-filter_complex', '[0]volume=3[a];[2]afade=t=out:d=0.1[c];[a][1][c][3]concat=n=4:v=0:a=1[o]', '-map', '[o]', word]);
+      const w = await speechEnd(word, 0.2);
+      expect(w.keep).toBe(w.dur);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('a music clip that fades out', () => {
+  it('is looped from its body, never its own fade', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-body-'));
+    try {
+      const clip = path.join(dir, 'fade.wav'); // 3s at full level, then falling 10 dB a second (like the Nick hook clip)
+      await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=110:d=7', '-af', "volume=4,volume='pow(10,-max(0,t-3)*10/20)':eval=frame", clip]);
+      const parts = await soundingParts(clip);
+      // where the fade is 18 dB under the body, measured on the clip itself; the old rule (-38 dBFS) looped far into the fade
+      const pcm = await decodeAudio(clip, 8000); const at = (t: number) => { let q = 0; const i0 = Math.round(t * 8000); for (let i = i0; i < i0 + 400; i++) q += pcm[i] ** 2; return 20 * Math.log10(Math.sqrt(q / 400) + 1e-9); };
+      const body = at(1); let cut = 3; while (cut < 7 && at(cut) > body - 18) cut += 0.05;
+      let old = 3; while (old < 7 && at(old) > -38) old += 0.05;
+      expect(parts.length).toBe(1); expect(Math.abs(parts[0][1] - cut)).toBeLessThan(0.15); expect(old - cut).toBeGreaterThan(0.4);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

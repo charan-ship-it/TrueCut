@@ -99,11 +99,11 @@ export async function sectionLevels(file: string, parts: [number, number][], len
 export const MUSIC_DB = -23;
 export const levelGain = (allDb: number) => Math.max(0.1, Math.min(8, Math.pow(10, (MUSIC_DB - allDb) / 20)));
 
-export function scoreGraph(starts: number[], total: number, secs: { from: number; to: number; parts: [number, number][]; hold?: number; gain?: number }[], fx: { start: number; gain: number }[]) {
+export function scoreGraph(starts: number[], total: number, secs: { from: number; to: number; parts: [number, number][]; hold?: number; gain?: number }[], fx: { start: number; gain: number }[], lens: (number | null)[] = []) {
   const n = starts.length; const ms = (x: number) => Math.round(Math.max(0, x) * 1000);
   const R = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=N/SR/TB';
   const g: string[] = [];
-  g.push(n ? `${starts.map((t, i) => `[${i}]aresample=48000,asetpts=N/SR/TB,afade=t=in:d=0.015,adelay=${ms(t)}|${ms(t)},asetpts=N/SR/TB[d${i}]`).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9,${R},asplit=2[vox][key]`
+  g.push(n ? `${starts.map((t, i) => voiceChain(i, t, lens[i])).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9,${R},asplit=2[vox][key]`
     : `anullsrc=r=48000:cl=stereo,atrim=0:${total},asplit=2[vox][key]`);
   let input = n; const beds: string[] = [];
   secs.forEach((s, i) => {
@@ -132,6 +132,37 @@ export function scoreGraph(starts: number[], total: number, secs: { from: number
   return g.join(';');
 }
 
+/** Where a recorded line's own speech ends. Each line is recorded with the next line as context (for natural flow), and
+ *  ElevenLabs sometimes runs on into the next line's first sound and stops mid-sound: on the Nick film "call." went
+ *  silent, then a burst of "Nobody…" was chopped off at the end of the file, heard as the voice being cut. A short burst
+ *  after a silence, running to the end of the file, is that run-on: the line ends at the silence. Returns the length to
+ *  keep (seconds) and the file's length. */
+export async function speechEnd(file: string, lastWordStart: number) {
+  const sr = 16000; const pcm = await decodeAudio(file, sr); const dur = pcm.length / sr; const win = Math.round(sr * 0.02);
+  const db: number[] = []; for (let i = 0; i + win <= pcm.length; i += win) { let q = 0; for (let j = i; j < i + win; j++) q += pcm[j] * pcm[j]; db.push(20 * Math.log10(Math.sqrt(q / win) + 1e-9)); }
+  const from = Math.max(0, Math.round((lastWordStart + 0.1) / 0.02));
+  for (let k = from; k + 3 <= db.length; k++) {
+    if (db[k] < -45 && db[k + 1] < -45 && db[k + 2] < -45) {
+      let r = k + 3; while (r < db.length && db[r] < -45) r++;
+      const tail = (db.length - r) * 0.02; // sound after the silence, up to the end of the file
+      // a run-on is cut off: the file ends while still loud. A real final consonant (the "t" of "checked", after its
+      // silent closure) fades back down, so it is kept.
+      const endsLoud = db.length >= 2 && Math.max(db[db.length - 1], db[db.length - 2]) > -35;
+      if (r < db.length && tail < 0.45 && endsLoud) return { keep: Math.min(dur, k * 0.02 + 0.03), dur };
+      return { keep: dur, dur };
+    }
+  }
+  return { keep: dur, dur };
+}
+
+/** Each line's length to play: its own speech, never a run-on into the next line. */
+async function lineLengths(pid: string, lines: any[]) {
+  return Promise.all(lines.map(async (l: any) => {
+    const lw = (l.words || []).slice(-1)[0]; const lastStart = lw ? Math.max(0, lw.s - l.start) : 0;
+    return (await speechEnd(projectPath(pid, l.file), lastStart).catch(() => null))?.keep ?? null;
+  }));
+}
+
 /** A neutral bed when Claude did not ask for one, in the mood of the brief. */
 async function ensureMusic(pid: string) {
   const p = await getProject(pid); const f = p.film || {};
@@ -149,7 +180,12 @@ async function ensureMusic(pid: string) {
 export async function soundingParts(file: string): Promise<[number, number][]> {
   const sr = 8000; const pcm = await decodeAudio(file, sr);
   const win = Math.round(sr * 0.05); const quiet: boolean[] = [];
-  for (let i = 0; i + win <= pcm.length; i += win) { let s = 0; for (let j = i; j < i + win; j++) s += pcm[j] * pcm[j]; quiet.push(20 * Math.log10(Math.sqrt(s / win) + 1e-9) < -38); }
+  const lv: number[] = []; for (let i = 0; i + win <= pcm.length; i += win) { let s = 0; for (let j = i; j < i + win; j++) s += pcm[j] * pcm[j]; lv.push(20 * Math.log10(Math.sqrt(s / win) + 1e-9)); }
+  // quiet = under -38 dBFS, or more than 18 dB under the clip's normal level (its 80th-percentile window): a clip that
+  // fades out over its last seconds is looped from its body, so the music never dies away under a line
+  const sorted = [...lv].sort((a, b) => a - b); const norm = sorted[Math.floor(sorted.length * 0.8)] ?? -20;
+  const floor = Math.max(-38, norm - 18);
+  for (const v of lv) quiet.push(v < floor);
   const parts: [number, number][] = []; let start = -1; let qrun = 0;
   for (let k = 0; k <= quiet.length; k++) {
     const q = k === quiet.length || quiet[k];
@@ -182,13 +218,16 @@ export function bedGraph(first: number, parts: [number, number][], total: number
 
 /** The whole mix: voice lines (inputs 0..n-1, placed at their start times) over the looped bed (the inputs after them),
  *  the bed ducking under the voice and filling the pauses. Output label [a]. */
-export function mixGraph(starts: number[], total: number, bg: { graph: string; copies: number } | null) {
+/** A voice line's chain: renumbered, cut at its own speech (lens), faded in 15ms and out 25ms so it never clicks, placed. */
+export const voiceChain = (i: number, t: number, len?: number | null) => { const ms = Math.round(t * 1000); return `[${i}]aresample=48000,asetpts=N/SR/TB,${len ? `atrim=0:${len.toFixed(3)},afade=t=out:st=${Math.max(0, len - 0.025).toFixed(3)}:d=0.025,` : ''}afade=t=in:d=0.015,adelay=${ms}|${ms},asetpts=N/SR/TB[d${i}]`; };
+
+export function mixGraph(starts: number[], total: number, bg: { graph: string; copies: number } | null, lens: (number | null)[] = []) {
   const n = starts.length; const ms = (x: number) => Math.round(x * 1000);
   // each line gets a tiny fade in so a cut can never click
   // Every stream's timestamps are renumbered from zero before it is placed, so a line lands exactly at its start on any
   // ffmpeg build. (Reversing a line to fade its tail, then delaying it, put every line 0.38s early on the worker's
   // ffmpeg 7.0 while 6.0 on a Mac was fine: the voice ran ahead of the picture.)
-  const vo = n ? `${starts.map((t, i) => `[${i}]aresample=48000,asetpts=N/SR/TB,afade=t=in:d=0.015,adelay=${ms(t)}|${ms(t)},asetpts=N/SR/TB[d${i}]`).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9,asetpts=N/SR/TB[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
+  const vo = n ? `${starts.map((t, i) => voiceChain(i, t, lens[i])).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9,asetpts=N/SR/TB[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
   // the music ducks under the voice (fast dip, slow swell) and fills the pauses between lines
   const fmt = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=N/SR/TB';
   const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1,asetpts=N/SR/TB[duck];[vox][duck]amix=inputs=2:normalize=0:duration=longest,asetpts=N/SR/TB,alimiter=limit=0.89,apad[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo,apad[a]`;
@@ -198,7 +237,7 @@ export function mixGraph(starts: number[], total: number, bg: { graph: string; c
 }
 
 /** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
-export const MIX_VERSION = 'm8';
+export const MIX_VERSION = 'm9';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {
@@ -216,7 +255,7 @@ export async function filmAudio(pid: string) {
     const bed = music && parts.length ? music : null; // a clip with nothing usable in it is left out rather than looped as silence
     const bg = bed ? bedGraph(lines.length, parts, total, 'bed') : null;
     const inputs = [...lines.flatMap((l: any) => ['-i', projectPath(pid, l.file)]), ...(bed && bg ? Array.from({ length: bg.copies }, () => ['-i', projectPath(pid, bed)]).flat() : [])];
-    const graph = mixGraph(lines.map((l: any) => l.start), total, bg);
+    const graph = mixGraph(lines.map((l: any) => l.start), total, bg, await lineLengths(pid, lines));
     await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', total.toFixed(3), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
   }
   await updateProject(pid, (pp) => { pp.audioFile = rel; pp.audioHash = key; if (pp.film) pp.film.mixVersion = MIX_VERSION; });
@@ -245,7 +284,7 @@ async function scoreAudio(pid: string, score: Score) {
       ...sections.flatMap((s, i) => { if (!secs[i].parts.length) return []; const { len } = sectionSpan(secs[i], secs, total); return Array.from({ length: bedPlan(secs[i].parts, len).length }, () => ['-i', projectPath(pid, s.file)]).flat(); }),
       ...effects.flatMap((e) => ['-i', projectPath(pid, e.file)]),
     ];
-    const graph = scoreGraph(lines.map((l: any) => l.start), total, secs, fx);
+    const graph = scoreGraph(lines.map((l: any) => l.start), total, secs, fx, await lineLengths(pid, lines));
     await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', total.toFixed(3), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
   }
   await updateProject(pid, (pp) => { pp.audioFile = rel; pp.audioHash = key; if (pp.film) pp.film.mixVersion = MIX_VERSION; });

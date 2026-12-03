@@ -15,10 +15,15 @@ const DIMS = { '4x5': [1080, 1350], '9x16': [1080, 1920], '1x1': [1080, 1080] };
 /** The timeline the app shows under the preview: the film's own named scenes. */
 export function filmLayout(comp) {
   const f = comp.film || {}; const duration = Number(f.total) || 0;
-  const scenes = (f.scenes && f.scenes.length ? f.scenes : [{ name: 'Film', start: 0, end: duration }]).map((s, index) => ({
-    id: 'fs' + index, index, type: s.name || `Scene ${index + 1}`, start: +s.start || 0, end: +s.end || duration, dur: Math.max(0.1, (+s.end || duration) - (+s.start || 0)),
-    vo: { text: (f.lines || []).filter((l) => l.start < (+s.end || duration) && l.end > (+s.start || 0)).map((l) => l.text).join(' ') },
-  }));
+  // The scene list is the director's; the length is the voice's. A revision that re-records the voice changes the length
+  // without always restating the scenes (24.5s of scenes on a 24.18s film), so scenes are fitted to the film: nothing
+  // past the end, and the last scene runs to the end.
+  const listed = (f.scenes || []).filter((s) => (+s.start || 0) < duration - 0.05);
+  const scenes = (listed.length ? listed : [{ name: 'Film', start: 0, end: duration }]).map((s, index, all) => {
+    const start = Math.min(+s.start || 0, duration); const end = index === all.length - 1 ? duration : Math.min(+s.end || duration, duration);
+    return { id: 'fs' + index, index, type: s.name || `Scene ${index + 1}`, start, end, dur: Math.max(0.1, end - start),
+      vo: { text: (f.lines || []).filter((l) => l.start < end && l.end > start).map((l) => l.text).join(' ') } };
+  });
   const captions = (f.lines || []).map((l) => ({ start: l.start, end: l.end, words: (l.words || []).map((w) => ({ w: w.w })) }));
   return { duration, scenes, captions, beat: 0.5, revealAt: null };
 }

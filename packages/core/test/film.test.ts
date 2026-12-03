@@ -27,6 +27,14 @@ describe('the film', () => {
     expect(L.duration).toBe(26.7); expect(L.scenes.map((s: any) => s.type)).toEqual(['The 21%', 'End card']);
     expect(L.captions[0].words.map((w: any) => w.w)).toEqual(['Only', '21%.']);
   });
+  it('fits the scene list to the film when a revision changed its length', () => {
+    const scenes = [{ name: 'Open', start: 0, end: 3.1 }, { name: 'Middle', start: 3.1, end: 18.39 }, { name: 'End', start: 18.39, end: 24.5 }, { name: 'Gone', start: 24.3, end: 25 }];
+    const L = filmLayout({ film: { html: 'x', total: 24.18, scenes } });
+    expect(L.scenes.map((s: any) => s.type)).toEqual(['Open', 'Middle', 'End']);
+    expect(L.scenes[2].end).toBe(24.18);
+    const longer = filmLayout({ film: { html: 'x', total: 26, scenes: scenes.slice(0, 3) } });
+    expect(longer.scenes[2].end).toBe(26);
+  });
 });
 
 import { formatsIn } from '../src/director/agent';

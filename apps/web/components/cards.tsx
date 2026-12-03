@@ -286,7 +286,9 @@ function Render({ c, ctx }: P) {
       <div className="bd" style={{ display: 'grid', gridTemplateColumns: `repeat(${rs.length},minmax(0,1fr))`, gap: 12, alignItems: 'end' }}>
         {rs.map((r) => (
           <div key={r.id} className="col" style={{ gap: 8 }}>
-            <video src={fileUrl(p.id, r.file) + '#t=1.8'} preload="metadata" controls playsInline style={{ maxHeight: 420, objectFit: 'contain' }} />
+            {/* #t=1.8 only picks the thumbnail frame (the first frame is often blank); the first Play starts at 0:00, unless they scrubbed first */}
+            <video src={fileUrl(p.id, r.file) + '#t=1.8'} preload="metadata" controls playsInline style={{ maxHeight: 420, objectFit: 'contain' }}
+              onPlay={(e) => { const v = e.currentTarget; if (v.dataset.started) return; v.dataset.started = '1'; if (Math.abs(v.currentTime - 1.8) < 0.1) v.currentTime = 0; }} />
             <div className="row"><span className="tc xs grow">{r.format.replace('x', ':')} · {r.duration.toFixed(1)}s · {(r.bytes / 1e6).toFixed(1)} MB</span>
               <a className="btn sm" href={fileUrl(p.id, r.file)} download><I.download size={13} />MP4</a>{r.srt && <a className="btn sm ghost" href={fileUrl(p.id, r.srt)} download>SRT</a>}</div>
           </div>

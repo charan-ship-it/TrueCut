@@ -404,7 +404,10 @@ async function recordVoice(run: Run, a: any) {
   const total = +(t + Number(a.hold ?? 3)).toFixed(2);
   await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), lines: out, total, voice, gaps: lines.map((_: any, k: number) => Number(a.gaps?.[k] ?? (k === 0 ? 0.4 : 0.35))), hold: Number(a.hold ?? 3), format: filmFormat(pp) }; pp.audioHash = undefined; });
   const words = out.reduce((n, l) => n + l.text.split(/\s+/).length, 0);
-  return { content: [{ type: 'text', text: `Recorded. Film length ${total}s (${words} words; target ${p.intake.length}s).\n${out.map((l, k) => `${k + 1}. ${l.start.toFixed(2)}–${l.end.toFixed(2)}  ${l.text}\n   ${l.words.map((w: any) => `${w.w}@${w.s.toFixed(2)}`).join(' ')}`).join('\n')}` }] };
+  // the scene list is not re-timed with the voice: say so when it no longer fits, so the director restates it
+  const sc: any[] = p.film?.scenes || []; const lastEnd = sc.length ? Number(sc[sc.length - 1].end) : total;
+  const stale = sc.length && Math.abs(lastEnd - total) > 0.05 ? `\nYour scene list ends at ${lastEnd}s but the film is now ${total}s: pass the re-timed scenes with your next edit_film.` : '';
+  return { content: [{ type: 'text', text: `Recorded. Film length ${total}s (${words} words; target ${p.intake.length}s).${stale}\n${out.map((l, k) => `${k + 1}. ${l.start.toFixed(2)}–${l.end.toFixed(2)}  ${l.text}\n   ${l.words.map((w: any) => `${w.w}@${w.s.toFixed(2)}`).join(' ')}`).join('\n')}` }] };
 }
 
 /** Frames of the film, rendered by the real player in the real sandbox, at the times asked for. */

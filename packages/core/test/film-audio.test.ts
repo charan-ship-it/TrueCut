@@ -46,7 +46,8 @@ describe('the music bed under a film', () => {
       await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=440:d=12,volume=0.3', bed]);
       const total = 9; const starts = [0.4, 3.55];
       const bg = bedGraph(2, await soundingParts(bed), total, 'bed');
-      await ffmpeg(['-i', l1, '-i', l2, ...Array.from({ length: bg.copies }, () => ['-i', bed]).flat(), '-filter_complex', mixGraph(starts, total, bg), '-map', '[a]', out]);
+      await ffmpeg(['-i', l1, '-i', l2, ...Array.from({ length: bg.copies }, () => ['-i', bed]).flat(), '-filter_complex', mixGraph(starts, total, bg), '-map', '[a]', '-t', String(total), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', out.replace(/\.wav$/, '.m4a')]);
+      await ffmpeg(['-i', out.replace(/\.wav$/, '.m4a'), out]); // measured the way the app ships it: AAC in an m4a
       const pause = await quietest(out, 3.15, 3.5);      // between the lines
       const speech = await quietest(out, 1.0, 2.8);      // while the voice speaks
       expect(pause).toBeGreaterThan(-30);                // was -36 to -40 dB in the film the gap was heard in

@@ -82,13 +82,14 @@ export function mixGraph(starts: number[], total: number, bg: { graph: string; c
   const vo = n ? `${starts.map((t, i) => `[${i}]afade=t=in:d=0.015,areverse,afade=t=in:d=0.04,areverse,adelay=${ms(t)}|${ms(t)}[d${i}]`).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
   // the music ducks under the voice (fast dip, slow swell) and fills the pauses between lines
   const fmt = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo';
-  const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1[duck];[vox][duck]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.89,apad=whole_dur=${total},atrim=0:${total}[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo,apad=whole_dur=${total},atrim=0:${total}[a]`;
-  // the soundtrack is exactly the film's length (the ducking step used to end it 0.4s early)
+  const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1[duck];[vox][duck]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.89,apad[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo,apad[a]`;
+  // [a] is padded endlessly: the caller cuts it at the film's exact length with -t (a trim inside the graph still left
+  // the encoded track 0.38s short on the worker, though the container said the right length)
   return vo + mix;
 }
 
 /** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
-export const MIX_VERSION = 'm4';
+export const MIX_VERSION = 'm5';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {
@@ -105,7 +106,7 @@ export async function filmAudio(pid: string) {
     const bg = bed ? bedGraph(lines.length, parts, total, 'bed') : null;
     const inputs = [...lines.flatMap((l: any) => ['-i', projectPath(pid, l.file)]), ...(bed && bg ? Array.from({ length: bg.copies }, () => ['-i', projectPath(pid, bed)]).flat() : [])];
     const graph = mixGraph(lines.map((l: any) => l.start), total, bg);
-    await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
+    await ffmpeg([...inputs, '-filter_complex', graph, '-map', '[a]', '-t', total.toFixed(3), '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', projectPath(pid, rel)]);
   }
   await updateProject(pid, (pp) => { pp.audioFile = rel; pp.audioHash = key; if (pp.film) pp.film.mixVersion = MIX_VERSION; });
   return rel;

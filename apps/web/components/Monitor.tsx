@@ -45,11 +45,13 @@ export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, o
   useEffect(() => { post({ type: 'nm:audio', url: audio }); }, [audio]); // eslint-disable-line
   useEffect(() => { bindSeek((x: number) => { setT(x); post({ type: 'nm:seek', t: x }); }); }); // eslint-disable-line
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (/INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName) || (e.target as HTMLElement).isContentEditable) return; if (e.code === 'Space' && (p.scenes.length || p.talk?.beats?.length)) { e.preventDefault(); toggle(); } };
+    const k = (e: KeyboardEvent) => { if (/INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName) || (e.target as HTMLElement).isContentEditable) return; const has = p.scenes.length || p.talk?.beats?.length || p.film?.html; if (e.code === 'Space' && has) { e.preventDefault(); toggle(); } if (e.code === 'Home' && has) { e.preventDefault(); restart(); } };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   }); // eslint-disable-line
   const toggle = () => { if (playing) { want.current = false; plog('pause.user', { t: +t.toFixed(2) }); post({ type: 'nm:pause' }); setPlaying(false); } else { want.current = true; plog('play.user', { t: +t.toFixed(2) }); post({ type: 'nm:play' }); setPlaying(true); } };
   const seek = (x: number) => { setT(x); post({ type: 'nm:seek', t: x }); };
+  // back to the first frame; playback carries on if it was playing (the player resumes from the seek)
+  const restart = () => { plog('restart.user', { t: +t.toFixed(2) }); seek(0); };
   const [w, h] = DIMS[fmt];
   const dur = lay?.duration || 0;
   const sceneNow = lay?.scenes.find((s: any) => t >= s.start && t < s.end);
@@ -82,6 +84,7 @@ export default function Monitor({ p, comp, lay: lay0, style, bindSeek, issues, o
       </div>
       {(p.scenes.length > 0 || p.talk?.beats?.length > 0 || !!p.film?.html) && lay && <>
         <div className="transport">
+          <button className="btn icon sm" onClick={restart} title="Restart (Home)" aria-label="Restart"><I.restart size={14} /></button>
           <button className="btn icon sm" onClick={toggle} title="Play / pause (Space)">{playing ? <I.pause size={14} /> : <I.play size={14} />}</button>
           <span className="tc" style={{ color: 'var(--ink)' }}>{tc(t)}</span><span className="tc dim">/ {tc(dur)}</span>
           <span className="grow ell xs muted" style={{ textAlign: 'center' }}>{sceneNow ? `${sceneNow.index + 1} · ${SCENE_TYPES[sceneNow.type]?.label || sceneNow.type}` : ''}</span>

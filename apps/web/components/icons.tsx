@@ -19,6 +19,7 @@ export const I = {
   arrowR: P('M5 12h14M13 6l6 6-6 6'),
   play: P(<path d="M7 4.5v15l13-7.5z" fill="currentColor" stroke="none" />),
   pause: P(<><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /></>),
+  restart: P(<><rect x="5" y="5" width="2.5" height="14" rx="1" fill="currentColor" stroke="none" /><path d="M19 5v14L9 12z" fill="currentColor" stroke="none" /></>),
   link: P(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7L12 6.3" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>),
   folder: P('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'),
   file: P(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" /></>),

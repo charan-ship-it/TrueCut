@@ -25,7 +25,7 @@ const SLASH = [
 ];
 
 export default function Composer({ onSend, busy, placeholder, options, setOptions, autoFocus, compact }: {
-  onSend: (text: string, atts: Attachment[], files: File[]) => void | Promise<void>; busy?: boolean; placeholder?: string;
+  onSend: (text: string, atts: Attachment[], files: File[]) => void | boolean | Promise<void | boolean>; busy?: boolean; placeholder?: string; // onSend returns false when it was not sent
   options?: Options; setOptions?: (o: Options) => void; autoFocus?: boolean; compact?: boolean;
 }) {
   const [text, setText] = useState('');
@@ -58,7 +58,9 @@ export default function Composer({ onSend, busy, placeholder, options, setOption
     const atts = detectSources(t).filter((a) => !removed.includes(a.ref));
     const fs = files;
     setText(''); setFiles([]); setRemoved([]);
-    await onSend(t.trim(), atts, fs);
+    // a send that failed (an upload refused, the network) hands the message and its files back, so nothing typed is lost
+    const sent = await Promise.resolve(onSend(t.trim(), atts, fs)).catch(() => false);
+    if (sent === false) { setText((cur) => cur || t); setFiles((cur) => (cur.length ? cur : fs)); }
   }
   const pick = (c: string) => { if (c.startsWith('/direction')) { go(c); return; } go(c); };
   const kind = KINDS.find((k) => k.id === options?.kind);

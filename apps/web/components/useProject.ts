@@ -63,8 +63,8 @@ export function useProject(id: string) {
     try {
       if (files?.length) { const atts = await uploadFiles(id, files); action = { ...action, attachments: [...(action.attachments || []), ...atts] }; }
       await api(`/api/projects/${id}/chat`, { json: { action } });
-      await reload();
-    } catch (e: any) { setToast(e.message); }
+      await reload(); return true;
+    } catch (e: any) { setToast(`Not sent: ${e.message} Your message is back in the box.`); return false; }
   }, [id, flush, reload]);
 
   // The project is re-fetched every 1-6 s and every fetch is a new object, but the composition (what the player draws) rarely changes.

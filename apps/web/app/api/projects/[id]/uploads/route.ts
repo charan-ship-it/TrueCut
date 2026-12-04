@@ -18,7 +18,7 @@ export const PUT = projectRoute(async (req: Request, { params }: { params: { id:
   const u = new URL(req.url);
   const name = (u.searchParams.get('name') || '').replace(/[\\/]/g, '_').slice(0, 200);
   if (!name) return fail('name is required');
-  if (!canUpload(name)) return fail(`TrueCut can't read ${name}. Use images, recordings (.mp4/.mov/.mp3/.wav/.m4a), .md, .txt, .csv, .html or .vtt.`);
+  if (!canUpload(name)) return fail(`TrueCut can't read ${name}. Use images (PNG, JPG, WebP, GIF, SVG), recordings (.mp4/.mov/.mp3/.wav/.m4a), .md, .txt, .csv, .html or .vtt.`);
   if (Number(req.headers.get('content-length') || 0) > MAX) return fail('That file is over 4 GB.', 413);
   if (!req.body) return fail('Empty upload');
   await getProject(params.id); // 404 for unknown projects

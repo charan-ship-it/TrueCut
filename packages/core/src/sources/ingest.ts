@@ -87,6 +87,12 @@ export const EXTRACT_JS = `(() => {
 type Extracted = { title: string; description: string; siteName: string; themeColor: string; ogImage: string; logos: string[]; svgLogo: string; brandColor: string; look: Record<string, string>; palette: string[]; heads: string[]; text: string; links: { href: string; text: string }[]; height: number };
 async function extract(page: Page): Promise<Extracted> { return page.evaluate(EXTRACT_JS) as Promise<Extracted>; }
 
+/** An SVG with anything that could run or load removed: scripts, foreignObject, event handlers, external references. */
+export function cleanSvg(svg: string) {
+  return svg.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '').replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>/gi, '')
+    .replace(/\s(?:xlink:)?href\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*')/gi, '');
+}
+
 /** An SVG logo drawn to a transparent PNG, 1000px wide, with its scripts and event handlers removed first. */
 async function svgToPng(ctx: any, svg: string): Promise<Buffer | null> {
   const clean = svg.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '').replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>/gi, '');
@@ -274,6 +280,21 @@ export async function ingestStoredUpload(pid: string, sid: string) {
     await setSource(pid, sid, { status: 'ready', chars: 0 });
     return;
   }
+  if (ext === '.svg') {
+    // an icon or logo the person gave as a vector: keep its cleaned source (so it can be recoloured cleanly in the film)
+    // and draw it to a PNG for everything that needs an image
+    const svg = cleanSvg(fs.readFileSync(file, 'utf8').slice(0, 400_000));
+    const browser = await launchBrowser();
+    let png: Buffer | null = null;
+    try { const ctx = await browser.newContext(); png = await svgToPng(ctx, svg); } finally { await browser.close().catch(() => {}); }
+    if (!png) { await setSource(pid, sid, { status: 'error', error: `${name} couldn't be drawn (it needs a viewBox or a width and height). Export it again, or upload a PNG.` }); return; }
+    const id = 'v' + newId().slice(0, 7);
+    fs.writeFileSync(projectPath(pid, `assets/${id}.png`), png); fs.writeFileSync(projectPath(pid, `assets/${id}.svg`), svg);
+    const { w, h } = sizeOf(projectPath(pid, `assets/${id}.png`));
+    await addVisuals(pid, [{ id, file: `assets/${id}.png`, svg: `assets/${id}.svg`, w, h, origin: name, sourceId: sid, kind: /logo/i.test(name) ? 'logo' : 'image', use: true } as Visual]);
+    await setSource(pid, sid, { status: 'ready', chars: 0 });
+    return;
+  }
   if (TXT_EXT.has(ext) || ext === '.json') { await ingestText(pid, sid, fs.readFileSync(file, 'utf8').slice(0, 300_000)); return; }
   if (MEDIA_EXT.has(ext)) { // recordings are transcribed by the talk pipeline (needs a job + progress)
     await setSource(pid, sid, { status: 'pending', meta: { ...(src.meta || {}), mediaFile: rel, name } }); return;
@@ -282,7 +303,7 @@ export async function ingestStoredUpload(pid: string, sid: string) {
 }
 
 /** A file type TrueCut can read (checked by the upload route before accepting bytes). */
-export const canUpload = (name: string) => { const e = path.extname(name).toLowerCase(); return IMG_EXT.has(e) || TXT_EXT.has(e) || MEDIA_EXT.has(e) || e === '.json'; };
+export const canUpload = (name: string) => { const e = path.extname(name).toLowerCase(); return IMG_EXT.has(e) || e === '.svg' || TXT_EXT.has(e) || MEDIA_EXT.has(e) || e === '.json'; };
 
 export async function addSource(pid: string, kind: Source['kind'], ref: string, label?: string, meta?: Record<string, any>): Promise<Source> {
   const s: Source = { id: 's' + newId().slice(0, 7), kind, ref, label: label || ref.slice(0, 80), addedAt: new Date().toISOString(), status: 'pending', chars: 0, ...(meta ? { meta } : {}) };

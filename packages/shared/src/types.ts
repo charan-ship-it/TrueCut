@@ -30,6 +30,7 @@ export const Visual = z.object({
   description: z.string().optional(),
   bestFor: z.string().optional(),
   focus: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).nullable().optional(),
+  svg: z.string().optional(),            // an uploaded vector: its cleaned SVG source (project-relative), so it can be recoloured
 });
 export type Visual = z.infer<typeof Visual>;
 

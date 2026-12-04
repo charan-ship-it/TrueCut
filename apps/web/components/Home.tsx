@@ -27,8 +27,8 @@ export default function Home() {
       let res: any;
       if (files.length) { res = await api('/api/projects', { json: { name: 'Untitled video' } }); const up = await uploadFiles(res.id, files); await api(`/api/projects/${res.id}/chat`, { json: { action: { ...action, attachments: [...atts, ...up] } } }); }
       else res = await api('/api/projects', { json: { action }, headers: { 'x-nm-chat': '1' } });
-      refresh(); r.push(`/p/${res.id}`);
-    } catch (e: any) { setErr(e.message); setBusy(false); }
+      refresh(); r.push(`/p/${res.id}`); return true;
+    } catch (e: any) { setErr(`Not sent: ${e.message} Your message is back in the box.`); setBusy(false); return false; }
   }
   return (
     <div className="home">

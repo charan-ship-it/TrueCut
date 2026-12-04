@@ -90,3 +90,15 @@ describe('a film with no voiceover', () => {
     for (const l of tl.lines) for (const w of l.words) { expect(w.s).toBeGreaterThanOrEqual(l.start); expect(w.e).toBeLessThanOrEqual(l.end); }
   });
 });
+
+import { cleanSvg, canUpload } from '../src/sources/ingest';
+describe('an SVG the person uploads', () => {
+  it('is accepted, and cleaned of anything that could run or load, with the drawing kept', () => {
+    expect(canUpload('phone-icon.svg')).toBe(true);
+    const dirty = '<?xml version="1.0"?><svg viewBox="0 0 24 24" onload="alert(1)"><script>fetch("x")</script><image href="https://evil.test/a.png"/><use href="#p"/><path id="p" d="M2 2h20" stroke="#E0218A" onclick="x()"/><foreignObject><div>x</div></foreignObject></svg>';
+    const c = cleanSvg(dirty);
+    expect(c).not.toMatch(/script|onload|onclick|foreignObject|evil\.test|<\?xml/);
+    expect(c).toContain('<path id="p" d="M2 2h20" stroke="#E0218A"');
+    expect(c).toContain('href="#p"'); // an internal reference is kept
+  });
+});

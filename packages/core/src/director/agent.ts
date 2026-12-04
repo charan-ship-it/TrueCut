@@ -586,7 +586,7 @@ async function directorChat(pid: string, text: string, found: Attachment[], jobI
   const q = await getProject(pid);
   if (end.kind === 'finished') {
     const short = (end.message.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+/g) || [end.message]).slice(0, 4).join('').trim();
-    await post(pid, { role: 'nick', text: `${short ? short + ' ' : ''}It's ${Math.round(q.film?.total || 0)} seconds, playing on the right with the voice and music. Tell me what to change, or render it.`, replies: ['Render it'] });
+    await post(pid, { role: 'nick', text: `${short ? short + ' ' : ''}It's ${Math.round(q.film?.total || 0)} seconds, playing on the right ${q.film?.voiceless ? 'with music and sound, no voiceover' : 'with the voice and music'}. Tell me what to change, or render it.`, replies: ['Render it'] });
   } else await post(pid, { role: 'nick', text: end.message, replies: end.options || [] });
 }
 

@@ -190,3 +190,21 @@ describe('a soundtrack with no voice at all', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('sparse music under a voice', () => {
+  it('dips under the voice but never falls away in the short gaps between lines', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-floor-'));
+    try {
+      // "ticking tension": a soft drone with short ticks, the kind of section that ducked to nothing between lines
+      const music = path.join(dir, 'm.wav'); await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=70:d=12', '-f', 'lavfi', '-i', "aevalsrc='0.6*sin(2*PI*900*t)*lt(mod(t,0.5),0.04)':d=12", '-filter_complex', '[0]volume=0.25[a];[a][1]amix=inputs=2:normalize=0[o]', '-map', '[o]', music]);
+      const vo = path.join(dir, 'v.wav'); await ffmpeg(['-f', 'lavfi', '-i', 'sine=f=300:d=1.6', '-af', 'volume=4', vo]);
+      const total = 10; const starts = [0.5, 2.4, 4.3, 6.2];
+      const secs = await levelSections([{ from: 0, to: 10, file: music, parts: await soundingParts(music) }], total);
+      const inputs = [...starts.flatMap(() => ['-i', vo]), ...Array.from({ length: bedPlan(secs[0].parts, sectionSpan(secs[0], secs, total).len).length }, () => ['-i', music]).flat()];
+      const out = path.join(dir, 'mix.wav'); await ffmpeg([...inputs, '-filter_complex', scoreGraph(starts, total, secs, []), '-map', '[a]', '-t', '10', out]);
+      const minIn = async (a: number, b: number) => { let m = 0; for (let t = a; t < b - 0.1; t += 0.02) m = Math.min(m, await level(out, t, t + 0.1)); return m; };
+      const alone = await minIn(8.5, 9.8); // the music after the last line: its own quietest moment
+      for (const [a, b] of [[2.1, 2.4], [4.0, 4.3], [5.9, 6.2]]) expect(await minIn(a, b)).toBeGreaterThan(alone - 8); // 9 dB under without the floor
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }, 60000);
+});

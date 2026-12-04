@@ -69,6 +69,8 @@ export async function levelSections(secs: LevelledSection[], total: number) {
  *  end: it does NOT stop dead; it falls to a quiet held level (HOLD, about -18 dB) that carries the pause and gives way
  *  when the next section arrives. A gap rendered as digital silence (-180 dB) sounded like the audio broke. */
 export const XF = 1.5; export const HOLD = 0.126;
+/** The least the music keeps under the voice: 0.2 = 14 dB down. */
+export const DUCK_FLOOR = 0.2;
 export function sectionSpan(s: { from: number; to: number }, all: { from: number; to: number }[], total: number) {
   const later = all.filter((o) => o !== s && o.from >= s.to - 0.05).map((o) => o.from);
   const next = later.length ? Math.min(...later) : total;
@@ -125,7 +127,10 @@ export function scoreGraph(starts: number[], total: number, secs: { from: number
   if (beds.length) {
     g.push(`${beds.join('')}amix=inputs=${beds.length}:normalize=0,apad=whole_dur=${total},atrim=0:${total},asetpts=N/SR/TB,${R}[mu]`);
     // attack 50ms / release 1s: the music settles under the voice instead of jumping back up in every short gap
-    g.push(`[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=50:release=1000:makeup=1,asetpts=N/SR/TB[duck]`);
+    // with a floor: an un-ducked copy 14 dB down sits under the ducked music, so the music dips under the voice (about
+    // 12-14 dB, the usual setting) but never falls away between lines; sparse music ducked to nothing (-47 dB between
+    // lines on the Pepper film) was heard as gaps
+    g.push(`[mu]asplit=2[mu1][mu2];[mu1][key]sidechaincompress=threshold=0.03:ratio=4:attack=50:release=1000:makeup=1[dk];[mu2]volume=${DUCK_FLOOR}[fl];[dk][fl]amix=inputs=2:normalize=0,volume=0.85,asetpts=N/SR/TB[duck]`);
   } else g.push(`[key]anullsink`);
   const all = ['[vox]', ...(beds.length ? ['[duck]'] : []), ...fxl];
   g.push(`${all.join('')}amix=inputs=${all.length}:normalize=0:duration=first,asetpts=N/SR/TB,alimiter=limit=0.89,apad[a]`);
@@ -230,14 +235,14 @@ export function mixGraph(starts: number[], total: number, bg: { graph: string; c
   const vo = n ? `${starts.map((t, i) => voiceChain(i, t, lens[i])).join(';')};${starts.map((_, i) => `[d${i}]`).join('')}amix=inputs=${n}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=${total},atrim=0:${total},loudnorm=i=-17:tp=-2:lra=9,asetpts=N/SR/TB[vo]` : `anullsrc=r=48000:cl=mono,atrim=0:${total}[vo]`;
   // the music ducks under the voice (fast dip, slow swell) and fills the pauses between lines
   const fmt = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=N/SR/TB';
-  const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu][key]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300:makeup=1,asetpts=N/SR/TB[duck];[vox][duck]amix=inputs=2:normalize=0:duration=longest,asetpts=N/SR/TB,alimiter=limit=0.89,apad[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo,apad[a]`;
+  const mix = bg ? `;[vo]${fmt},asplit=2[vox][key];${bg.graph};[bed]afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, total - 2.2)}:d=2.2,loudnorm=i=-20:tp=-5,${fmt}[mu];[mu]asplit=2[mu1][mu2];[mu1][key]sidechaincompress=threshold=0.03:ratio=4:attack=50:release=1000:makeup=1[dk];[mu2]volume=${DUCK_FLOOR}[fl];[dk][fl]amix=inputs=2:normalize=0,volume=0.85,asetpts=N/SR/TB[duck];[vox][duck]amix=inputs=2:normalize=0:duration=longest,asetpts=N/SR/TB,alimiter=limit=0.89,apad[a]` : `;[vo]alimiter=limit=0.89,aformat=channel_layouts=stereo,apad[a]`;
   // [a] is padded endlessly: the caller cuts it at the film's exact length with -t (a trim inside the graph still left
   // the encoded track 0.38s short on the worker, though the container said the right length)
   return vo + mix;
 }
 
 /** Bump when the mix changes, so films mixed the old way are re-mixed (see the project route). */
-export const MIX_VERSION = 'm10';
+export const MIX_VERSION = 'm11';
 
 /** Build (or reuse) the film's mixed soundtrack and point the preview at it. Returns the project-relative file. */
 export async function filmAudio(pid: string) {

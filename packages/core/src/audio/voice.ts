@@ -41,9 +41,10 @@ function wordsFromAlignment(text: string, al: any) {
   return out;
 }
 
-export async function synthLine(pid: string, text: string, voiceId: string, opts: { energy?: string; prev?: string; next?: string } = {}) {
+/** `take`: a new take of the same words (anything that differs from earlier takes gives a fresh recording instead of the cached one). */
+export async function synthLine(pid: string, text: string, voiceId: string, opts: { energy?: string; prev?: string; next?: string; take?: string } = {}) {
   const settings = DELIVERY[opts.energy || ''] || SETTINGS;
-  const hash = crypto.createHash('sha1').update([voiceId, MODEL, JSON.stringify(settings), opts.prev || '', opts.next || '', text].join('|')).digest('hex').slice(0, 16);
+  const hash = crypto.createHash('sha1').update([voiceId, MODEL, JSON.stringify(settings), opts.prev || '', opts.next || '', text, ...(opts.take ? [opts.take] : [])].join('|')).digest('hex').slice(0, 16);
   const file = `vo/${hash}.mp3`; const meta = projectPath(pid, `vo/${hash}.json`);
   if (fs.existsSync(projectPath(pid, file)) && fs.existsSync(meta)) return { ...JSON.parse(fs.readFileSync(meta, 'utf8')), file, hash };
   const r = await elevenFetch(`/text-to-speech/${encodeURIComponent(voiceId)}/with-timestamps?output_format=mp3_44100_128`, {

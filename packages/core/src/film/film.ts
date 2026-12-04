@@ -27,7 +27,7 @@ import { corpus } from '../sources/corpus';
 import { briefBlock } from '../director/brief';
 import { brandBlock } from '../brand/language';
 import { slog } from '../system/log';
-import { filmAudio, generateBed, generateSound, type Score } from './audio';
+import { filmAudio, generateBed, generateSound, speechEnd, type Score } from './audio';
 import { projectSkills, toggleSkill, useBuiltins, skillBlock, slugify } from '../skills/skills';
 import { BUILTIN_SKILLS } from '../skills/builtin';
 import { listLibrary } from '@truecut/db';
@@ -107,7 +107,8 @@ const TOOLS: any[] = [
     lines: { type: 'array', items: { type: 'object', required: ['text'], properties: { text: { type: 'string', description: 'the line as written (captions show this)' }, say: { type: 'string', description: 'the line as it should be spoken, when it differs (numbers spelled out, a respelled name)' } } } },
     voice: { type: 'string', description: 'voice id from the list (defaults to the one cast for this project)' },
     gaps: { type: 'array', items: { type: 'number' }, description: 'seconds of silence BEFORE each line (the first one is the lead-in); default 0.35 each. Give a breath where the film turns.' },
-    hold: { type: 'number', description: 'seconds the last frame holds after the last word (default 3)' } } } },
+    hold: { type: 'number', description: 'seconds the last frame holds after the last word (default 3)' },
+    fresh: { type: 'array', items: { type: 'number' }, description: 'line numbers (1 = first) to record a NEW take of, even with the same words: when a take ran on into the next line, sounded flat or stressed the wrong word. Other lines keep their current take' } } } },
   { name: 'set_soundtrack', description: 'Score the film like an editor: music in sections that follow the story, and sound effects on the moments that matter. Replaces any earlier soundtrack (and set_music). Times are film seconds from record_voice; set it after the voice, and again if you re-record. Stretches with no section are silence.', input_schema: { type: 'object', required: ['sections'], properties: {
     sections: { type: 'array', maxItems: 3, items: { type: 'object', required: ['from', 'to', 'prompt'], properties: { from: { type: 'number' }, to: { type: 'number' }, prompt: { type: 'string', description: 'the music for this stretch: mood, instruments, energy, tempo; instrumental only (e.g. "tense low pulse, ticking clock, muffled sub, no drums")' } } }, description: 'at most 3: the hook, the body (ONE continuous track through the middle), the ending. Each new section is a different piece of music, so change only on the film\'s turn and its payoff, and put an impact or whoosh exactly on each change. A gap between two sections is the held beat: the music falls to a quiet hold there, it never stops dead' },
     effects: { type: 'array', maxItems: 14, items: { type: 'object', required: ['at', 'prompt'], properties: { at: { type: 'number' }, prompt: { type: 'string', description: 'the sound, e.g. "huge deep cinematic boom impact with sub drop", "short reverse whoosh riser", "soft UI click"' }, seconds: { type: 'number', description: 'length, 0.5-5 (default 2)' }, lands: { type: 'boolean', description: 'true: the sound ENDS at "at" (a riser or whoosh into a hit); false (default): it starts at "at"' }, level: { type: 'string', enum: ['loud', 'medium', 'soft'] } } }, description: 'sound effects on moments: an impact on the reveal, a riser landing on it, a whoosh on a big transition, a click when something on screen is pressed' } } } },
@@ -452,8 +453,15 @@ async function recordVoice(run: Run, a: any) {
   const pron = p.intake.pronounce; const spoken = (l: any) => spokenText(l.say || l.text, pron);
   run.log(`Recording the voice (${lines.length} lines)`); note(run, 'voice', lines.map((l: any) => l.text).join(' / '));
   const out: any[] = []; let t = 0;
+  // takes: a line asked for fresh gets a new take; every other line keeps the take it last had (not the first one cached)
+  const takes: Record<string, string> = { ...(p.film?.takes || {}) }; const fresh = new Set((a.fresh || []).map((n: any) => Number(n) - 1));
+  const notes: string[] = [];
   for (const [k, l] of lines.entries()) {
-    const r = await synthLine(pid, spoken(l), voice, { energy: 'balanced', prev: lines[k - 1] ? spoken(lines[k - 1]) : undefined, next: lines[k + 1] ? spoken(lines[k + 1]) : undefined });
+    const key = `${voice}|${spoken(l)}`; if (fresh.has(k)) takes[key] = `take-${Date.now()}-${k}`;
+    const r = await synthLine(pid, spoken(l), voice, { energy: 'balanced', prev: lines[k - 1] ? spoken(lines[k - 1]) : undefined, next: lines[k + 1] ? spoken(lines[k + 1]) : undefined, take: takes[key] });
+    // tell the director when a take ran on into the next line (it is trimmed in the mix; a fresh take may sound more natural)
+    const lw = r.words?.[r.words.length - 1]; const se = lw ? await speechEnd(projectPath(pid, r.file), lw.s).catch(() => null) : null;
+    if (se && se.keep < se.dur - 0.05) notes.push(`Line ${k + 1} ran on into the next line (the extra ${(se.dur - se.keep).toFixed(2)}s is trimmed in the mix). A fresh take (fresh: [${k + 1}]) may sound more natural; your call.`);
     t += Number(a.gaps?.[k] ?? (k === 0 ? 0.4 : 0.35));
     const ws = realWords(r.words, pron);
     const shown = l.text.split(/\s+/); const words = ws.length === shown.length ? ws.map((w: any, j: number) => ({ ...w, w: shown[j] })) : ws;
@@ -462,12 +470,12 @@ async function recordVoice(run: Run, a: any) {
     t += end;
   }
   const total = +(t + Number(a.hold ?? 3)).toFixed(2);
-  await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), lines: out, total, voiceless: false, voice, gaps: lines.map((_: any, k: number) => Number(a.gaps?.[k] ?? (k === 0 ? 0.4 : 0.35))), hold: Number(a.hold ?? 3), format: filmFormat(pp) }; pp.audioHash = undefined; });
+  await updateProject(pid, (pp) => { pp.film = { ...(pp.film || {}), lines: out, total, voiceless: false, voice, takes, gaps: lines.map((_: any, k: number) => Number(a.gaps?.[k] ?? (k === 0 ? 0.4 : 0.35))), hold: Number(a.hold ?? 3), format: filmFormat(pp) }; pp.audioHash = undefined; });
   const words = out.reduce((n, l) => n + l.text.split(/\s+/).length, 0);
   // the scene list is not re-timed with the voice: say so when it no longer fits, so the director restates it
   const sc: any[] = p.film?.scenes || []; const lastEnd = sc.length ? Number(sc[sc.length - 1].end) : total;
   const stale = sc.length && Math.abs(lastEnd - total) > 0.05 ? `\nYour scene list ends at ${lastEnd}s but the film is now ${total}s: pass the re-timed scenes with your next edit_film.` : '';
-  return { content: [{ type: 'text', text: `Recorded. Film length ${total}s (${words} words; target ${p.intake.length}s).${stale}\n${out.map((l, k) => `${k + 1}. ${l.start.toFixed(2)}–${l.end.toFixed(2)}  ${l.text}\n   ${l.words.map((w: any) => `${w.w}@${w.s.toFixed(2)}`).join(' ')}`).join('\n')}` }] };
+  return { content: [{ type: 'text', text: `Recorded. Film length ${total}s (${words} words; target ${p.intake.length}s).${stale}${notes.length ? '\n' + notes.join('\n') : ''}\n${out.map((l, k) => `${k + 1}. ${l.start.toFixed(2)}–${l.end.toFixed(2)}  ${l.text}\n   ${l.words.map((w: any) => `${w.w}@${w.s.toFixed(2)}`).join(' ')}`).join('\n')}` }] };
 }
 
 /** Frames of the film, rendered by the real player in the real sandbox, at the times asked for. */
@@ -517,11 +525,12 @@ async function review(run: Run, fmt?: string) {
     await page.addInitScript((c: any) => { (window as any).__COMP__ = c; }, toComposition(p));
     await page.goto(`${run.srv.base}/engine/player.html?render=1&format=${format}&assetBase=/p/`);
     await page.waitForFunction(() => (window as any).ready, null, { timeout: 60000 }); await page.evaluate(() => (window as any).ready);
-    const shots: Buffer[] = []; const holes: number[] = [];
+    const shots: Buffer[] = []; const holes: number[] = []; const sparse: [number, number][] = [];
     for (const t of times) {
       await page.evaluate((x: number) => (window as any).render(x), t);
       const shot = await page.screenshot({ type: 'jpeg', quality: 80 }); shots.push(shot);
       if (await flat(shot, W, H)) holes.push(t);
+      else { const fl = await frameFill(shot, W, H).catch(() => 1); if (fl < 0.25) sparse.push([t, fl]); }
     }
     const cols = 8; const tw = 200; const th = Math.round((tw * H) / W);
     const sheet = await ffmpeg(['-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=${tw}:${th},tile=${cols}x${Math.ceil(times.length / cols)}:padding=4:color=white`, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-'], Buffer.concat(shots));
@@ -545,7 +554,7 @@ async function review(run: Run, fmt?: string) {
     return { content: [
       { type: 'text', text: `The whole film, ${format}, ${times.length} frames left to right, top to bottom, ${cols} per row, at ${times.map((t) => t.toFixed(1)).join(', ')}s. Lines: ${(p.film.lines || []).map((l: any) => `${l.start.toFixed(1)}s “${l.text}”`).join(' · ')}` },
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: sheet.toString('base64') } },
-      { type: 'text', text: `${holes.length ? `EMPTY MOMENTS (only background/caption): ${holes.map((t) => t.toFixed(1) + 's').join(', ')}.` : 'No empty moments.'}${all.length ? ` SCRIPT ERRORS: ${all.slice(0, 6).join(' | ')}` : ''}` },
+      { type: 'text', text: `${holes.length ? `EMPTY MOMENTS (only background/caption): ${holes.map((t) => t.toFixed(1) + 's').join(', ')}.` : 'No empty moments.'}${sparse.length ? ` SPARSE FRAMES (content covers under a quarter of the picture): ${sparse.map(([t, f]) => `${t.toFixed(1)}s (${Math.round(f * 100)}%)`).join(', ')}. A deliberate breath can stay; a small headline over a bare frame usually should grow to carry the frame. Your call.` : ''}${all.length ? ` SCRIPT ERRORS: ${all.slice(0, 6).join(' | ')}` : ''}` },
       ...(cutSheet ? [
         { type: 'text', text: `EVERY SCENE CHANGE, two per row, each as three frames: 0.2s before, on the cut, 0.2s after. Cuts at ${cuts.map((t) => t.toFixed(2)).join(', ')}s. Look for leftovers of the last scene, half-drawn text, and frames that go empty.` },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: cutSheet.toString('base64') } },
@@ -583,6 +592,23 @@ export function isDip(level: number[]) {
   const [a, , , , e] = level; const inner = Math.min(level[1], level[2], level[3]); const outer = Math.min(a, e);
   return outer >= 6 && inner < outer * 0.5; // measured: a dip frame ~6 between scenes of 16-32; a clean handover stays above half
 }
+/** How much of the picture (above the captions) has something in it, 0..1: the share of tiles that differ from the
+ *  background (the frame's most common colour) or have detail of their own. Information for the director, not a rule:
+ *  a held breath can be deliberately empty; a headline parked at the top over a bare frame usually is not. */
+export async function frameFill(shot: Buffer, W: number, H: number) {
+  const cw = 48, ch = Math.round(48 * (H * 0.78) / W);
+  const px = await ffmpeg(['-i', '-', '-vf', `crop=${W}:${Math.round(H * 0.78)}:0:0,scale=${cw}:${ch},format=gray`, '-f', 'rawvideo', '-'], shot);
+  const hist = new Array(32).fill(0); for (const v of px) hist[v >> 3]++;
+  const bg = hist.indexOf(Math.max(...hist)) * 8 + 4;
+  const t = 4; let busy = 0, all = 0;
+  for (let ty = 0; ty + t <= ch; ty += t) for (let tx = 0; tx + t <= cw; tx += t) {
+    let m = 0, d = 0, lo = 255, hi = 0;
+    for (let y = ty; y < ty + t; y++) for (let x = tx; x < tx + t; x++) { const v = px[y * cw + x]; m += v; d += Math.abs(v - bg); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    all++; if (d / (t * t) > 14 || hi - lo > 40) busy++;
+  }
+  return all ? busy / all : 0;
+}
+
 /** How much is on screen above the captions: the spread of grey levels (a flat or near-black frame is about 0-3). */
 async function busy(shot: Buffer, W: number, H: number) {
   const px = await ffmpeg(['-i', '-', '-vf', `crop=${W}:${Math.round(H * 0.78)}:0:0,scale=48:48,format=gray`, '-f', 'rawvideo', '-'], shot);

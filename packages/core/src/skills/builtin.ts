@@ -340,14 +340,14 @@ Arc: **what we did → what went wrong → what it cost (only if they say) → w
     description: 'Use for a playful explainer or story told by simple cartoon people: a problem a person has, what goes wrong, what changes. Works with or without a voice.',
     body: `# Stick-figure explainer
 
-A bright, simple cartoon world where stick people act the story out.
+Cartoon people act the story out. Aim for figures that read instantly on a phone and feel alive; how you get there is yours.
 
-- People: round heads 2-3x the usual size, big readable faces (eyes, brows, mouth carry the emotion), thin limbs drawn as strokes. One line weight for everything.
-- World: flat background colours from the brand, a few props drawn the same way (phone, desk, calendar, money). No gradients, no realism.
-- Acting: every beat has one clear action (picks up, slumps, points, cheers). Squash a little on landings, overshoot gestures, blink now and then. Motion lands on the word.
-- Cuts: fast whip pans or a quick slide between beats (0.2-0.3s with motion blur lines), never slow dissolves.
-- Words: 1-2 word captions or labels at a time, big, punchy, on the action ("RINGS OUT." / "BOOKED.").
-- The product appears as a character or a helpful object in the same style, with its real logo asset only on the end card.`,
+- Presence: the figure is the subject of its beat. Make it big enough to carry the frame (an acting figure usually deserves a third of the frame's height or more) and let it move through the space, not stand small in a corner.
+- Expression: faces and bodies tell the feeling before the words do. Big heads, readable eyes, brows and mouths, and poses pushed further than feels natural: slumped, leaping, arms flung, a double-take.
+- Life: something on a figure always moves (a breath, a bob, a blink, a fidget), and the big gesture lands on the word. Wind up before an action, overshoot after it, squash on landings.
+- Staging: one clear action per beat; story props drawn in the same line, in flat brand colours.
+- Pace: whip pans, quick slides or smash cuts between beats; words short and big on the action.
+- The product appears in the same style or as its real asset; the real logo only on the end card.`,
   },
   {
     id: 'cartoon-3d-explainer', group: 'style', name: 'cartoon-3d-explainer', stages: ['storyboard', 'chat'],

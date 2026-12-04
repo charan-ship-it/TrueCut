@@ -102,3 +102,21 @@ describe('an SVG the person uploads', () => {
     expect(c).toContain('href="#p"'); // an internal reference is kept
   });
 });
+
+import { frameFill } from '../src/film/film';
+import { chromium as pw } from 'playwright';
+describe('how much of the frame a picture uses', () => {
+  it('tells a small headline over a bare frame from a picture that carries it', async () => {
+    const b = await pw.launch();
+    try {
+      const pg = await b.newPage({ viewport: { width: 540, height: 675 } });
+      const shot = async (body: string) => { await pg.setContent(`<html><body style="margin:0;width:540px;height:675px;background:#15110d;font-family:sans-serif;color:#f4f2ec">${body}</body></html>`); return pg.screenshot({ type: 'jpeg', quality: 80 }); };
+      // like the first Pepper film: a small headline at the top, a small drawing, the rest bare
+      const sparse = await shot(`<div style="position:absolute;left:30px;top:24px;font-size:22px;font-weight:700">One missed call is a number.</div><div style="position:absolute;left:220px;top:250px;width:80px;height:60px;border:3px solid #f47920;border-radius:8px"></div>`);
+      // kinetic text: a headline that carries the frame, a figure under it
+      const full = await shot(`<div style="position:absolute;left:24px;top:30px;right:24px;font-size:64px;line-height:1.05;font-weight:800">One missed call is a <span style="color:#f47920">number.</span></div><div style="position:absolute;left:60px;top:300px;width:420px;height:200px;background:#2a1f16;border:4px solid #f47920;border-radius:16px"></div>`);
+      const s = await frameFill(sparse, 540, 675); const f = await frameFill(full, 540, 675);
+      expect(s).toBeLessThan(0.25); expect(f).toBeGreaterThan(0.4);
+    } finally { await b.close(); }
+  }, 60000);
+});

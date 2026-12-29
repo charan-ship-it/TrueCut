@@ -8,6 +8,7 @@ import { I, TrueCutMark } from './icons';
 import { SourcesPanel, FactsPanel, BriefPanel, StoryboardPanel, VoicePanel, RenderPanel } from './panels';
 import { useShared } from './Shell';
 import { api } from './api';
+import { md } from './md';
 import { DIRECTIONS, resolveStyle, rgb, contrast } from '@truecut/engine/styles.js';
 import type { Attachment } from '@truecut/shared/detect';
 
@@ -101,4 +102,3 @@ export default function Studio({ id }: { id: string }) {
 function Welcome() {
   return <div className="msg nick"><span className="av"><TrueCutMark size={28} /></span><div className="body"><div className="say">Hi, I&apos;m Nick. Give me your website, a repo or folder path, docs or notes, and I&apos;ll read them, show you what I found, and pitch three ways to tell the story.</div></div></div>;
 }
-export const md = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c]).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="tc">$1</span>');

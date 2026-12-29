@@ -161,6 +161,9 @@ export async function directorTurn(pid: string, log: Log, said: string): Promise
         try {
           msg = await client(key).messages.stream({
             model, max_tokens: 64000,
+            // the instructions have their own cache point; this one moves along with the conversation, so each step pays
+            // full price only for what is new (it holds while `messages` only grows: see pruneImages)
+            cache_control: { type: 'ephemeral' },
             system: [{ type: 'text', text: METHOD, cache_control: { type: 'ephemeral' } }],
             tools: TOOLS, output_config: { effort: (process.env.TRUECUT_FILM_EFFORT as any) || 'high' },
             messages,
@@ -219,10 +222,17 @@ export async function directorTurn(pid: string, log: Log, said: string): Promise
 const firstSentence = (s: string) => { const x = s.replace(/\s+/g, ' ').trim(); const m = x.match(/^(.{20,160}?[.!?])(\s|$)/); return (m ? m[1] : x.slice(0, 140)).trim(); };
 const note = (run: Run, kind: string, text: string) => run.journal.push({ at: new Date().toISOString(), kind, text: text.slice(0, 2000) });
 
-/** Keep the last two looks' pictures; older ones are replaced by a line saying they were seen (they cost tokens on every turn). */
-function pruneImages(messages: any[]) {
-  const withImgs = messages.map((m, i) => ({ m, i })).filter(({ m, i }) => i > 0 && m.role === 'user' && Array.isArray(m.content) && m.content.some((b: any) => b.type === 'tool_result' && Array.isArray(b.content) && b.content.some((x: any) => x.type === 'image')));
-  for (const { m } of withImgs.slice(0, -2)) for (const b of m.content) if (b.type === 'tool_result' && Array.isArray(b.content)) b.content = b.content.map((x: any) => (x.type === 'image' ? { type: 'text', text: '[a frame you already looked at]' } : x));
+/** An ffmpeg scale to at most `w` wide and 3000px tall: with over 20 pictures in a request, the API refuses any side over 3000px. */
+const within = (w: number) => `scale='min(${w},iw)':'min(3000,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
+
+/** Pictures stay in the conversation: changing an earlier message throws away the cache of everything after it (and the
+ *  thinking tied to it), which costs far more than reading old frames from the cache. Only when a long session nears the
+ *  API's limits (pictures per request, request size) are all but the last two looks replaced, in one go. */
+export function pruneImages(messages: any[], max = { images: 80, bytes: 20_000_000 }) {
+  const pics = (m: any): any[] => (m.role === 'user' && Array.isArray(m.content) ? m.content.flatMap((b: any) => (b.type === 'image' ? [b] : b.type === 'tool_result' && Array.isArray(b.content) ? b.content.filter((x: any) => x.type === 'image') : [])) : []);
+  const all = messages.flatMap(pics);
+  if (all.length <= max.images && all.reduce((n, x) => n + (x.source?.data?.length || 0), 0) <= max.bytes) return;
+  for (const m of messages.slice(1).filter((x) => pics(x).length).slice(0, -2)) for (const b of m.content) if (b.type === 'tool_result' && Array.isArray(b.content)) b.content = b.content.map((x: any) => (x.type === 'image' ? { type: 'text', text: '[a frame you already looked at]' } : x));
 }
 
 /** What a chat message said, for the transcript Claude reads each turn. */
@@ -266,7 +276,7 @@ async function context(p: Project, voices: any[], said: string) {
   // see the real things: the logo, what the person uploaded, a couple of screens
   const pics = [...p.visuals.filter((x) => x.use && x.kind === 'logo').slice(0, 1), ...p.visuals.filter((x) => x.use && /upload/.test(String(x.origin || ''))).slice(0, 4), ...p.visuals.filter((x) => x.use && x.kind === 'screenshot' && !/upload/.test(String(x.origin || ''))).slice(0, 2)];
   for (const v of [...new Set(pics)]) {
-    try { const b = await ffmpeg(['-i', projectPath(p.id, v.file), '-vf', "scale='min(1000,iw)':-2", '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-']); content.push({ type: 'text', text: `asset ${assetName(p, v)}:` }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b.toString('base64') } }); } catch { /* an unreadable picture is left out */ }
+    try { const b = await ffmpeg(['-i', projectPath(p.id, v.file), '-vf', within(1000), '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-']); content.push({ type: 'text', text: `asset ${assetName(p, v)}:` }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b.toString('base64') } }); } catch { /* an unreadable picture is left out */ }
   }
   return content;
 }
@@ -533,7 +543,7 @@ async function review(run: Run, fmt?: string) {
       else { const fl = await frameFill(shot, W, H).catch(() => 1); if (fl < 0.25) sparse.push([t, fl]); }
     }
     const cols = 8; const tw = 200; const th = Math.round((tw * H) / W);
-    const sheet = await ffmpeg(['-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=${tw}:${th},tile=${cols}x${Math.ceil(times.length / cols)}:padding=4:color=white`, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-'], Buffer.concat(shots));
+    const sheet = await ffmpeg(['-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=${tw}:${th},tile=${cols}x${Math.ceil(times.length / cols)}:padding=4:color=white,${within(3000)}`, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-'], Buffer.concat(shots));
     // every scene change, frame by frame around the cut: a handover can dip to an empty frame for a few frames, which a
     // sheet sampled once a second never shows (found on a direct film: three near-black cuts, caught only on the mp4)
     const cuts = sceneCuts(p.film, total); const rows: Buffer[] = []; const dips: number[] = [];
@@ -548,7 +558,7 @@ async function review(run: Run, fmt?: string) {
       if (isDip(level)) dips.push(c);
     }
     let cutSheet: Buffer | null = null;
-    if (cuts.length) cutSheet = await ffmpeg(['-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=${Math.round(tw * 0.8)}:${Math.round(th * 0.8)},tile=6x${Math.ceil(cuts.length / 2)}:padding=4:color=white`, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-'], Buffer.concat(rows));
+    if (cuts.length) cutSheet = await ffmpeg(['-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=${Math.round(tw * 0.8)}:${Math.round(th * 0.8)},tile=6x${Math.ceil(cuts.length / 2)}:padding=4:color=white,${within(3000)}`, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '4', '-'], Buffer.concat(rows));
     const progErr = await page.evaluate(() => (window as any).__programErrors || []).catch(() => []);
     const all = [...new Set([...errors, ...progErr])];
     return { content: [
@@ -633,7 +643,7 @@ async function libraryTool(run: Run, query: string) {
   for (const a of list.slice(0, 8)) {
     const an: any = a.analysis || {};
     content.push({ type: 'text', text: `${a.id}: ${a.title || a.product || ''}${a.url ? ` · ${a.url}` : ''}${an.summary ? ` · ${String(an.summary).slice(0, 160)}` : ''}` });
-    try { const buf = await readLibraryFile(a.workspaceId, a.file); if (buf) { const small = await ffmpeg(['-i', '-', '-vf', "scale='min(480,iw)':-2", '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '5', '-'], buf); content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: small.toString('base64') } }); } } catch { /* no thumbnail */ }
+    try { const buf = await readLibraryFile(a.workspaceId, a.file); if (buf) { const small = await ffmpeg(['-i', '-', '-vf', within(480), '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '5', '-'], buf); content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: small.toString('base64') } }); } } catch { /* no thumbnail */ }
   }
   return { content };
 }

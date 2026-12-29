@@ -120,3 +120,21 @@ describe('how much of the frame a picture uses', () => {
     } finally { await b.close(); }
   }, 60000);
 });
+
+import { pruneImages } from '../src/film/film';
+describe('the conversation sent to Claude', () => {
+  const pic = (n = 10) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'x'.repeat(n) } });
+  const look = (id: string, n: number, bytes?: number) => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'frames' }, ...Array.from({ length: n }, () => pic(bytes))] }] });
+  const count = (m: any) => m.content.flatMap((b: any) => (b.type === 'image' ? [b] : b.content || [])).filter((x: any) => x.type === 'image').length;
+  it('only grows in a normal session, so what was already sent stays cached', () => {
+    const messages: any[] = [{ role: 'user', content: [{ type: 'text', text: 'brief' }, pic()] }]; let before = JSON.stringify(messages);
+    for (let i = 0; i < 6; i++) { messages.push({ role: 'assistant', content: [] }, look('t' + i, 10)); pruneImages(messages); const now = JSON.stringify(messages); expect(now.startsWith(before.slice(0, -1))).toBe(true); before = now; }
+  });
+  it('drops old frames once, near the limits, and keeps the brief\'s pictures and the last two looks', () => {
+    for (const [n, bytes, max] of [[30, 10, { images: 80, bytes: 1e9 }], [2, 100, { images: 999, bytes: 700 }]] as const) {
+      const messages: any[] = [{ role: 'user', content: [pic()] }, look('a', n, bytes), look('b', n, bytes), look('c', n, bytes), look('d', n, bytes)];
+      pruneImages(messages, max);
+      expect(messages.map(count)).toEqual([1, 0, 0, n, n]);
+    }
+  });
+});

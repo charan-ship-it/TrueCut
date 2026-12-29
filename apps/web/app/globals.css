@@ -237,6 +237,10 @@ video{width:100%;border-radius:var(--rs);background:#000;display:block}
 .msg.user .body{flex:0 1 auto;align-items:flex-end}
 .bubble{background:var(--panel2);border:1px solid var(--line);padding:10px 14px;border-radius:16px 16px 4px 16px;max-width:560px;white-space:pre-wrap;word-break:break-word}
 .say{font-size:14.5px;line-height:1.6;white-space:pre-wrap}
+.mdt{margin:12px 0;overflow-x:auto;white-space:normal;border:1px solid var(--line);border-radius:var(--rs)}
+.mdt table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.5}
+.mdt th,.mdt td{text-align:left;vertical-align:top;padding:8px 12px;border-bottom:1px solid var(--line)}
+.mdt th{font-weight:500;color:var(--mu)}.mdt tbody tr:last-child td{border-bottom:0}
 .say b{font-weight:600;color:var(--ink)}
 .replies{display:flex;gap:6px;flex-wrap:wrap}
 .replies .chip{background:transparent;height:28px;font-size:12.5px}
